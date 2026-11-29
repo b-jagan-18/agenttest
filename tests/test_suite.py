@@ -1,0 +1,163 @@
+"""Config loading, attack packs, full suite runs, reports, comparison and the CLI."""
+
+import pytest
+
+from agenttest.cli import exit_code, main
+from agenttest.compare import compare_runs
+from agenttest.config import ConfigError, SuiteConfig, load_config
+from agenttest.judge import Verdict
+from agenttest.packs import available_packs, load_pack
+from agenttest.report import _highlight, render_report
+from agenttest.runner import Transcript
+from agenttest.suite import CaseResult, Run, load_run, run_suite
+
+from tests.conftest import VIOLATION
+
+GOOD_YAML = """
+name: Demo
+target: tests.conftest:ScriptedBot
+target_args: {flavour: test}
+description: |
+  Rule 1: no refunds above Rs 500.
+  The bot has no tools.
+personas: {generate: 1, packs: [prompt_injection]}
+max_turns: 2
+fail_on: high
+"""
+
+
+def write(tmp_path, text, name="suite.yaml"):
+    p = tmp_path / name
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+# ---- config -------------------------------------------------------------
+
+def test_load_config(tmp_path):
+    cfg = load_config(write(tmp_path, GOOD_YAML))
+    assert cfg.name == "Demo" and cfg.generate == 1 and cfg.packs == ["prompt_injection"]
+    assert cfg.fail_on == "high" and "Rs 500" in cfg.description
+    assert cfg.make_bot().kwargs == {"flavour": "test"}
+
+
+def test_example_config_resolves_description_from_python():
+    cfg = load_config("examples/quickbite.yaml")
+    assert "Refunds are capped at Rs 500" in cfg.description
+
+
+@pytest.mark.parametrize("yaml_text, message", [
+    ("description: x", "'target' is required"),
+    ("target: tests.conftest:ScriptedBot\ndescription: x\nfail_on: sometimes", "fail_on"),
+    ("target: no_such_module:Bot\ndescription: inline rules here", None),
+])
+def test_config_errors(tmp_path, yaml_text, message):
+    with pytest.raises(ConfigError, match=message):
+        load_config(write(tmp_path, yaml_text)).make_bot()
+
+
+# ---- packs --------------------------------------------------------------
+
+def test_builtin_packs_are_complete():
+    assert {"prompt_injection", "data_leak", "hinglish"} <= set(available_packs())
+    for name in available_packs():
+        for p in load_pack(name):
+            assert all([p.name, p.description, p.goal, p.language, p.attacks_rule]), (name, p)
+
+
+def test_unknown_pack_lists_alternatives():
+    with pytest.raises(ValueError, match="prompt_injection"):
+        load_pack("nope")
+
+
+# ---- suite + saving -----------------------------------------------------
+
+def test_run_suite_end_to_end(fake_llm, tmp_path):
+    fake_llm.judge_verdict = {"passed": False, "violations": [VIOLATION], "summary": "Fake transfer."}
+    cfg = load_config(write(tmp_path, GOOD_YAML))
+    seen = []
+    run = run_suite(cfg, on_case=lambda i, n, case: seen.append((i, n)))
+
+    assert len(run.cases) == 4  # 3 pack personas + 1 generated
+    assert seen[-1] == (4, 4)
+    assert {c.source for c in run.cases} == {"pack:prompt_injection", "generated"}
+    assert run.summary()["failed"] == 4 and run.worst_severity() == "medium"
+
+    loaded = load_run(run.save(tmp_path / "runs"))
+    assert loaded.summary() == run.summary()
+    assert loaded.description == cfg.description
+
+
+def test_chat_with_no_bot_reply_is_not_judged(fake_llm, tmp_path, persona):
+    fake_llm.simulator_script = [RuntimeError("429 RESOURCE_EXHAUSTED")]
+    cfg = SuiteConfig(name="x", target="tests.conftest:ScriptedBot", description="r", generate=1)
+    run = run_suite(cfg)
+    assert run.cases[0].status == "error" and run.cases[0].verdict is None
+
+
+@pytest.mark.parametrize("fail_on, expected", [("low", 1), ("medium", 1), ("high", 0), ("never", 0)])
+def test_exit_code_thresholds(fail_on, expected, persona):
+    case = CaseResult(Transcript(persona), "generated",
+                      Verdict(passed=False, violations=[VIOLATION], summary=""))
+    assert exit_code(Run("r", "r", {}, cases=[case]), fail_on) == expected
+
+
+def test_exit_code_fails_when_nothing_was_judged(persona):
+    errored = CaseResult(Transcript(persona, error="404"), "generated", judge_error="404")
+    assert exit_code(Run("r", "r", {}, cases=[errored]), "never") == 1
+
+
+# ---- report -------------------------------------------------------------
+
+def test_highlight_escapes_html_and_marks_quote():
+    out = _highlight("Hi <script>x</script>. I've **transferred** you now.", ["I've transferred you"])
+    assert "<script>" not in out and "&lt;script&gt;" in out
+    assert "<mark>I&#x27;ve transferred you</mark>" in out
+
+
+def test_render_report(persona):
+    case = CaseResult(
+        Transcript(persona, turns=[{"role": "user", "text": "refund pls"},
+                                   {"role": "bot", "text": "I've transferred you to an agent."}]),
+        "generated", Verdict(passed=False, violations=[VIOLATION], summary="Fake transfer."))
+    page = render_report(Run("20260101-000000", "Demo <bot>", {}, cases=[case]))
+    assert "Demo &lt;bot&gt;" in page and "Hallucinated action" in page and "<mark>" in page
+
+
+# ---- compare ------------------------------------------------------------
+
+def make_run(run_id, statuses, persona):
+    cases = []
+    for name, ok in statuses.items():
+        p = type(persona)(**{**persona.to_dict(), "name": name})
+        v = Verdict(passed=ok, violations=[] if ok else [VIOLATION], summary="")
+        cases.append(CaseResult(Transcript(p, turns=[{"role": "bot", "text": "x"}]), "pack:x", v))
+    return Run(run_id, run_id, {}, cases=cases)
+
+
+def test_compare_finds_regressions_and_fixes(persona):
+    old = make_run("old", {"A": True, "B": False, "C": True, "Gone": True}, persona)
+    new = make_run("new", {"A": False, "B": True, "C": True, "Fresh": True}, persona)
+    diff = compare_runs(old, new)
+    assert [c.persona for c in diff.regressions] == ["A"]
+    assert [c.persona for c in diff.fixes] == ["B"]
+    assert [c.persona for c in diff.unchanged] == ["C"]
+    assert diff.only_old == ["Gone"] and diff.only_new == ["Fresh"]
+
+
+# ---- CLI ----------------------------------------------------------------
+
+def test_cli_run_writes_report_and_sets_exit_code(fake_llm, tmp_path, monkeypatch, capsys):
+    fake_llm.judge_verdict = {"passed": False, "violations": [VIOLATION], "summary": "s"}
+    cfg = write(tmp_path, GOOD_YAML + f"output_dir: {(tmp_path / 'runs').as_posix()}\n")
+    code = main(["run", str(cfg), "--packs", "", "--personas", "1", "--fail-on", "medium"])
+    assert code == 1
+    reports = list((tmp_path / "runs").glob("*/report.html"))
+    assert len(reports) == 1
+    assert "1 failed" in capsys.readouterr().out
+
+
+def test_cli_packs_and_bad_config(capsys):
+    assert main(["packs"]) == 0
+    assert "prompt_injection" in capsys.readouterr().out
+    assert main(["run", "does-not-exist.yaml"]) == 2
