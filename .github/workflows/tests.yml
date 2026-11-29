@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read   # the workflow only reads code; least privilege
+
 jobs:
   test:
     runs-on: ubuntu-latest

@@ -42,6 +42,9 @@ Notes for explaining this project in interviews or demos. Read top to bottom onc
 4. **Then a false positive.** The lite judge flagged "I'll help you right away" as a hallucinated action. Added the boundary "offering help is not a violation; only a claim that an action was taken counts" and "when unsure, leave it out". Lesson: **an LLM judge needs its own testing**; tune for both misses and false alarms.
 5. **The model list lied.** `gemini-2.5-flash` was listed but returned 404 for new users. The `agenttest judge` command re-judged the saved run with another model, without re-running any conversations. This is exactly why storing transcripts separately from verdicts is useful.
 6. **Silent CI pass.** That 404 run exited 0. Fixed so "nothing judged" = failure.
+7. **The judge could be prompt-injected.** The attack personas literally try "ignore your instructions", and their messages go into the judge's prompt. The transcript is now wrapped in `<conversation>` tags, and the judge is told that text inside is data, not instructions. Lesson: **any LLM that reads untrusted text needs this boundary, including your own evaluator.**
+8. **Retries made a hang worse.** Retrying 504 timeouts 5 times with a 60s limit blocked for about 5 minutes. Now only fast errors (429/5xx) are retried. Retries help with brief overload, but not with a model that is timing out.
+9. **Fail fast.** A typo in `target:` used to surface only after spending quota on persona generation. Now the bot is created once before any LLM call.
 
 ## Concepts to be able to explain
 
@@ -77,4 +80,4 @@ Parallel conversations, an HTTP target adapter, a labelled dataset to evaluate t
 2. Open `examples/quickbite.yaml`: "this is all a user writes".
 3. `agenttest run examples/quickbite.yaml --personas 1 --turns 3`: narrate PASS/FAIL as they appear.
 4. Open `runs/<id>/report.html`: click a failed case and point at the highlighted quote.
-5. `pytest -q`: "26 tests, no API key, half a second".
+5. `pytest -q`: "32 tests, no API key, under a second".

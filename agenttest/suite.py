@@ -87,18 +87,29 @@ class Run:
         }
 
     def save(self, output_dir: str | Path) -> Path:
-        folder = Path(output_dir) / self.id
-        folder.mkdir(parents=True, exist_ok=True)
-        path = folder / "run.json"
+        """Save a new run as <output_dir>/<id>/run.json."""
+        return self.write(Path(output_dir) / self.id / "run.json")
+
+    def write(self, path: str | Path) -> Path:
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(self.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
         return path
 
 
-def load_run(path: str | Path) -> Run:
-    """Load a run from runs/<id>/run.json (or the folder itself)."""
+def run_file(path: str | Path) -> Path:
+    """Accept either runs/<id> or runs/<id>/run.json and return the json path."""
     path = Path(path)
     if path.is_dir():
         path = path / "run.json"
+    if not path.exists():
+        raise FileNotFoundError(f"Run not found: {path}")
+    return path
+
+
+def load_run(path: str | Path) -> Run:
+    """Load a run from runs/<id>/run.json (or the folder itself)."""
+    path = run_file(path)
     d = json.loads(path.read_text(encoding="utf-8"))
     return Run(
         id=d["id"], name=d.get("name", d["id"]), config=d.get("config", {}),
@@ -108,12 +119,19 @@ def load_run(path: str | Path) -> Run:
     )
 
 
-def build_personas(cfg: SuiteConfig) -> list[tuple[Persona, str]]:
+def build_personas(cfg: SuiteConfig, warn: Callable[[str], None] = print) -> list[tuple[Persona, str]]:
     """Pack personas first (fixed, repeatable), then LLM-generated ones (fresh each run)."""
     personas = [(p, f"pack:{pack}") for pack in cfg.packs for p in load_pack(pack)]
     if cfg.generate > 0:
-        generated = generate_personas(cfg.description, n=cfg.generate, model=cfg.models.generator)
-        personas += [(p, "generated") for p in generated]
+        try:
+            generated = generate_personas(cfg.description, n=cfg.generate, model=cfg.models.generator)
+            personas += [(p, "generated") for p in generated]
+        except Exception as e:
+            if not personas:
+                raise  # nothing else to run
+            warn(f"Persona generation failed, continuing with pack personas only: {str(e)[:120]}")
+    if not personas:
+        raise ValueError("No personas to run: add packs or set personas.generate above 0.")
     return personas
 
 
@@ -130,6 +148,7 @@ def judge_case(case: CaseResult, description: str, model: str) -> None:
 
 def run_suite(cfg: SuiteConfig, on_case: Callable[[int, int, CaseResult], None] | None = None) -> Run:
     """Run every persona against the bot, judge each conversation, return the Run."""
+    cfg.make_bot()  # fail fast on a bad target, before spending any LLM calls
     run = Run(
         id=datetime.now().strftime("%Y%m%d-%H%M%S"), name=cfg.name, config=cfg.raw,
         description=cfg.description, started_at=datetime.now().isoformat(timespec="seconds"),

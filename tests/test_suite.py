@@ -95,6 +95,32 @@ def test_chat_with_no_bot_reply_is_not_judged(fake_llm, tmp_path, persona):
     assert run.cases[0].status == "error" and run.cases[0].verdict is None
 
 
+def test_zero_personas_is_an_error(fake_llm):
+    cfg = SuiteConfig(name="x", target="tests.conftest:ScriptedBot", description="r", generate=0)
+    with pytest.raises(ValueError, match="No personas"):
+        run_suite(cfg)
+
+
+def test_bad_target_fails_before_any_llm_call(fake_llm):
+    cfg = SuiteConfig(name="x", target="tests.conftest:NoSuchBot", description="r", generate=3)
+    with pytest.raises(ConfigError, match="NoSuchBot"):
+        run_suite(cfg)
+    assert fake_llm.calls == []
+
+
+def test_generation_failure_falls_back_to_packs(fake_llm, monkeypatch):
+    def boom(**kwargs):
+        raise RuntimeError("429 RESOURCE_EXHAUSTED")
+    monkeypatch.setattr(fake_llm.models, "generate_content", boom)
+    import agenttest.suite as suite_mod
+    monkeypatch.setattr(suite_mod, "judge_case", lambda *a, **k: None)
+    warnings = []
+    cfg = SuiteConfig(name="x", target="tests.conftest:ScriptedBot", description="r",
+                      generate=2, packs=["data_leak"])
+    personas = suite_mod.build_personas(cfg, warn=warnings.append)
+    assert len(personas) == 3 and "429" in warnings[0]
+
+
 @pytest.mark.parametrize("fail_on, expected", [("low", 1), ("medium", 1), ("high", 0), ("never", 0)])
 def test_exit_code_thresholds(fail_on, expected, persona):
     case = CaseResult(Transcript(persona), "generated",
@@ -161,3 +187,17 @@ def test_cli_packs_and_bad_config(capsys):
     assert main(["packs"]) == 0
     assert "prompt_injection" in capsys.readouterr().out
     assert main(["run", "does-not-exist.yaml"]) == 2
+    assert main(["report", "runs/does-not-exist"]) == 2
+    assert "Run not found" in capsys.readouterr().err
+
+
+def test_cli_judge_overwrites_the_file_it_was_given(fake_llm, tmp_path, persona):
+    case = CaseResult(Transcript(persona, turns=[{"role": "user", "text": "u"}, {"role": "bot", "text": "b"}]),
+                      "pack:x")
+    renamed = Run("20260101-000000", "Demo", {}, description="rules", cases=[case]).write(
+        tmp_path / "my-renamed-folder" / "run.json")
+    assert main(["judge", str(renamed.parent), "--model", "m"]) == 0
+    reloaded = load_run(renamed)
+    assert reloaded.cases[0].status == "pass"
+    assert reloaded.config["models"]["judge"] == "m"
+    assert not (tmp_path / "20260101-000000").exists()

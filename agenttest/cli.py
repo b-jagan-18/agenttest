@@ -16,7 +16,7 @@ from pathlib import Path
 
 from agenttest.config import SEVERITIES, ConfigError, load_config
 from agenttest.llm import DEFAULT_MODEL
-from agenttest.suite import CaseResult, Run, judge_case, load_run, run_suite
+from agenttest.suite import CaseResult, Run, judge_case, load_run, run_file, run_suite
 
 USE_COLOR = sys.stdout.isatty() and not os.getenv("NO_COLOR")
 COLORS = {"pass": "32", "fail": "31", "error": "33", "skipped": "33", "high": "31", "medium": "33", "low": "36", "dim": "2"}
@@ -79,9 +79,8 @@ def cmd_run(args) -> int:
 
 
 def cmd_judge(args) -> int:
-    path = Path(args.run)
+    path = run_file(args.run)
     run = load_run(path)
-    run_file = path / "run.json" if path.is_dir() else path
     model = args.model or (run.config.get("models") or {}).get("judge") or DEFAULT_MODEL
     print(f"Re-judging {run.id} with {model}\n")
     run.config = {**run.config, "models": {**(run.config.get("models") or {}), "judge": model}}  # record what was used
@@ -89,16 +88,15 @@ def cmd_judge(args) -> int:
         case.verdict = None
         judge_case(case, run.description, model)
         print_case(i, len(run.cases), case)
-    run.save(run_file.parent.parent)
+    run.write(path)  # overwrite the file that was passed in
     print_summary(run)
-    print(f"Report {write_report(run, run_file)}")
+    print(f"Report {write_report(run, path)}")
     return exit_code(run, args.fail_on or run.config.get("fail_on", "medium"))
 
 
 def cmd_report(args) -> int:
-    path = Path(args.run)
-    run_file = path / "run.json" if path.is_dir() else path
-    print(f"Report {write_report(load_run(run_file), run_file)}")
+    path = run_file(args.run)
+    print(f"Report {write_report(load_run(path), path)}")
     return 0
 
 

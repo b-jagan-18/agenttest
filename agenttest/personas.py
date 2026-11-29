@@ -48,6 +48,8 @@ def generate_personas(bot_description: str, n: int = 3, model: str = DEFAULT_MOD
         config=types.GenerateContentConfig(response_mime_type="application/json"),
     )
     items = json.loads(response.text or "[]")
+    if isinstance(items, dict):  # LLM sometimes wraps the list: {"personas": [...]}
+        items = next((v for v in items.values() if isinstance(v, list)), [items])
     fields = Persona.__dataclass_fields__
     # Keep only the fields we expect, so an extra key from the LLM can't crash us.
     return [Persona(**{k: str(item.get(k, "")) for k in fields}) for item in items[:n]]

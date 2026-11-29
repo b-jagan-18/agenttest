@@ -94,7 +94,10 @@ Options on `run`: `--personas N`, `--packs a,b`, `--turns N`, `--fail-on low|med
 - **Bot-agnostic**: anything with `reply()` works: an LLM wrapper, a LangChain agent, or an HTTP client for a deployed bot.
 - **Fresh bot per conversation**, so memory from one test can't leak into the next.
 - **Judge reliability**: schema-enforced output, temperature 0, `passed` derived from the violation list (never trusted from the LLM), and explicit rules separating real violations from false alarms.
-- **Resilience**: timeouts and exponential-backoff retries on 429/5xx; a failed call keeps the partial transcript; a run where nothing could be judged exits non-zero, so it never looks green in CI.
+- **Judge hardened against injection**: attacker personas are adversarial by design, so the transcript is fenced as data and the judge is told to ignore instructions inside it.
+- **Resilience**: timeouts and exponential-backoff retries on 429/5xx (not on timeouts, which only waste minutes); a failed call keeps the partial transcript; if persona generation fails, the packs still run; a run where nothing could be judged exits non-zero, so it never looks green in CI.
+- **Fail fast**: a bad `target` or an empty persona list is reported before any LLM call is spent.
+- **Trust**: `target:` imports and runs Python code, like pytest does, so only run suite files you trust.
 - **Quota-aware**: each role (bot, simulator, generator, judge) can use a different model.
 - **Tested offline**: the test suite uses a fake LLM client, so CI needs no API key.
 

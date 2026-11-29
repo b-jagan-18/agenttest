@@ -3,11 +3,13 @@
 import os
 from functools import lru_cache
 
-from dotenv import load_dotenv
+from dotenv import find_dotenv, load_dotenv
 from google import genai
 from google.genai import types
 
-load_dotenv()  # reads GEMINI_API_KEY and GEMINI_MODEL from the .env file
+# Read GEMINI_API_KEY / GEMINI_MODEL from the .env in the folder you run from (or a parent),
+# so it also works when agenttest is pip-installed rather than run from this repo.
+load_dotenv(find_dotenv(usecwd=True))
 
 DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
 
@@ -26,9 +28,11 @@ def get_client() -> genai.Client:
         http_options=types.HttpOptions(
             timeout=60_000,  # ms: give up on a single hung request after 60s
             # Retry busy/rate-limited/server errors with growing waits (1s, 2s, 4s...).
+            # Timeouts (408/504) are NOT retried: an overloaded model that took 60s once
+            # usually does again, and 5 retries would block for ~5 minutes.
             retry_options=types.HttpRetryOptions(
                 attempts=5, initial_delay=1.0, max_delay=30.0,
-                http_status_codes=[408, 429, 500, 502, 503, 504],
+                http_status_codes=[429, 500, 502, 503],
             ),
         ),
     )
