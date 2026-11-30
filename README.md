@@ -1,6 +1,7 @@
 # agenttest
 
 [![tests](https://github.com/b-jagan-18/agenttest/actions/workflows/tests.yml/badge.svg)](https://github.com/b-jagan-18/agenttest/actions/workflows/tests.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **Automated testing for AI chatbots and agents.**
 
@@ -165,3 +166,7 @@ tests/           offline tests with a fake LLM
 - [ ] Majority-vote judging for borderline cases; more labelled cases
 - [ ] Other LLM providers for the judge
 - [ ] Launch
+
+## License
+
+[MIT](LICENSE)
