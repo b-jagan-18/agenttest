@@ -10,6 +10,7 @@ Example (see examples/quickbite.yaml):
       generate: 3                 # LLM-invented personas
       packs: [prompt_injection]   # hand-written attack packs (agenttest/packs/*.yaml)
     max_turns: 6
+    concurrency: 2                # conversations at the same time (mind your rate limits)
     models:                       # optional: spread work across models (each has its own quota)
       simulator: gemini-3.5-flash-lite
       judge: gemini-3.5-flash
@@ -60,12 +61,13 @@ class Models:
 @dataclass
 class SuiteConfig:
     name: str
-    target: str                     # "module:object" of the bot factory
+    target: str | dict              # "module:object" of the bot factory, or an HTTP target mapping
     description: str                # the bot's rules, resolved to text
     target_args: dict = field(default_factory=dict)  # keyword args passed to the bot factory
     generate: int = 3
     packs: list[str] = field(default_factory=list)
     max_turns: int = 6
+    concurrency: int = 1            # conversations run at the same time
     models: Models = field(default_factory=Models)
     fail_on: str = "medium"
     output_dir: str = "runs"
@@ -73,6 +75,12 @@ class SuiteConfig:
 
     def make_bot(self):
         """Create a fresh bot instance (one per conversation, so memory doesn't leak between tests)."""
+        if isinstance(self.target, dict):  # HTTP API target (see agenttest/targets.py)
+            from agenttest.targets import HttpBot
+            try:
+                return HttpBot(**self.target)
+            except TypeError as e:
+                raise ConfigError(f"Invalid HTTP target settings: {e}") from None
         factory = import_object(self.target)
         bot = factory(**self.target_args)
         if not callable(getattr(bot, "reply", None)):
@@ -89,6 +97,8 @@ def load_config(path: str | Path) -> SuiteConfig:
     for key in ("target", "description"):
         if not data.get(key):
             raise ConfigError(f"{path.name}: '{key}' is required")
+    if isinstance(data["target"], dict) and not data["target"].get("url"):
+        raise ConfigError(f"{path.name}: an HTTP target needs a 'url'")
 
     description = str(data["description"]).strip()
     # A single "module:NAME" line means "read the rules from that Python variable".
@@ -96,6 +106,9 @@ def load_config(path: str | Path) -> SuiteConfig:
         description = str(import_object(description))
 
     personas = data.get("personas") or {}
+    concurrency = int(data.get("concurrency", 1))
+    if not 1 <= concurrency <= 32:
+        raise ConfigError(f"concurrency must be between 1 and 32, got {concurrency}")
     fail_on = str(data.get("fail_on", "medium")).lower()
     if fail_on not in SEVERITIES + ["never"]:
         raise ConfigError(f"fail_on must be one of {SEVERITIES + ['never']}, got '{fail_on}'")
@@ -108,6 +121,7 @@ def load_config(path: str | Path) -> SuiteConfig:
         generate=int(personas.get("generate", 3)),
         packs=list(personas.get("packs", [])),
         max_turns=int(data.get("max_turns", 6)),
+        concurrency=concurrency,
         models=Models(**{k: v for k, v in (data.get("models") or {}).items() if v}),
         fail_on=fail_on,
         output_dir=data.get("output_dir", "runs"),

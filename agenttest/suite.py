@@ -6,6 +6,7 @@ report later or compare it with another run (config, personas, transcripts, verd
 
 import json
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -154,12 +155,23 @@ def run_suite(cfg: SuiteConfig, on_case: Callable[[int, int, CaseResult], None] 
         description=cfg.description, started_at=datetime.now().isoformat(timespec="seconds"),
     )
     personas = build_personas(cfg)
-    for i, (persona, source) in enumerate(personas, 1):
+
+    def one_case(persona: Persona, source: str) -> CaseResult:
         transcript = run_conversation(persona, cfg.make_bot, max_turns=cfg.max_turns, model=cfg.models.simulator)
         case = CaseResult(transcript=transcript, source=source)
         judge_case(case, cfg.description, cfg.models.judge)
-        run.cases.append(case)
-        if on_case:
-            on_case(i, len(personas), case)
+        return case
+
+    results: list[CaseResult | None] = [None] * len(personas)
+    with ThreadPoolExecutor(max_workers=cfg.concurrency) as pool:
+        futures = {pool.submit(one_case, p, src): i for i, (p, src) in enumerate(personas)}
+        # Report progress as conversations finish (callbacks run here, in the main thread,
+        # so printing never interleaves), but keep the saved order the same as the personas.
+        for done, future in enumerate(as_completed(futures), 1):
+            case = future.result()
+            results[futures[future]] = case
+            if on_case:
+                on_case(done, len(personas), case)
+    run.cases = [c for c in results if c is not None]
     run.finished_at = datetime.now().isoformat(timespec="seconds")
     return run

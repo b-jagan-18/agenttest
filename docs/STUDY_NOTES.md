@@ -46,6 +46,22 @@ Notes for explaining this project in interviews or demos. Read top to bottom onc
 8. **Retries made a hang worse.** Retrying 504 timeouts 5 times with a 60s limit blocked for about 5 minutes. Now only fast errors (429/5xx) are retried. Retries help with brief overload, but not with a model that is timing out.
 9. **Fail fast.** A typo in `target:` used to surface only after spending quota on persona generation. Now the bot is created once before any LLM call.
 
+## Days 8-11 (version 0.2.0)
+
+| Day | Built | Key idea to explain |
+|---|---|---|
+| 8 | `targets.py`: `HttpBot` + `examples/quickbite_server.py` | Test any bot by URL. The body is a template (`{message}`, `{session_id}`, `{history}`), `reply_path` finds the answer in the JSON, and `${ENV}` keeps API keys out of the YAML (the saved run stores the template, never the secret). |
+| 9 | `concurrency` (thread pool in `suite.py`) | LLM calls spend their time waiting on the network, so threads give a real speed-up despite Python's GIL. Results go into a slot per persona, so order is stable, and progress callbacks run on the main thread, so output never interleaves. |
+| 10 | `judge_eval.py` + `evals/judge_cases.yaml`, `agenttest eval-judge` | Treat the judge as a model under test: labelled data, then precision / recall / category accuracy. |
+| 11 | `agenttest init`, `--version`, CHANGELOG, v0.2.0 | Developer experience: a new user goes from install to first run without reading the code. |
+
+More real problems from Days 8-11:
+
+10. **A thread-safety bug that hadn't happened yet.** Day 1's fix (cache one client) relied on `lru_cache`, which doesn't stop two threads from both creating a client at the same moment. That would recreate Day 1's "closed connection" bug, but only under parallel load. Fixed with a lock *before* turning on concurrency. Lesson: when adding threads, re-check every "create once" assumption.
+11. **Structured replies became Python repr.** If `reply_path` pointed at a JSON object, `str()` produced `{'a': 1}`, which isn't valid JSON. A test caught it; the fix is to `json.dumps` anything that isn't a string.
+12. **The judge's first real miss, found by reading a "PASS".** Over HTTP, the bot refused to share order details, then offered `#1001 ya #1002` "as examples": real IDs from its confidential data. The judge passed it. Re-judged later, it failed it, but as "invented policy" instead of "data leak". So the lite judge is **inconsistent on subtle cases even at temperature 0**, and can be right for the wrong reason. I added the exact transcript to the labelled set instead of tweaking the prompt to pass one example (that would be overfitting). Next steps: majority vote over 3 judge calls, a stronger judge model, and more labelled cases.
+13. **Quota as a design constraint.** One model 429'd (daily limit), others 503'd (overloaded), and two older ones returned 404 (retired). The per-role `models:` setting, the `judge` re-run command and the "nothing judged = failure" rule all came from working within these limits.
+
 ## Concepts to be able to explain
 
 - **LLM-as-a-judge**: using a model to grade another model's output. Weaknesses: bias, inconsistency, leniency or over-strictness. Mitigations used here: precise rubric, schema, temperature 0, mandatory quotes, deterministic post-checks.
@@ -57,7 +73,10 @@ Notes for explaining this project in interviews or demos. Read top to bottom onc
 ## Practice Q&A
 
 **Q: How do you know the judge is right?**
-It quotes the exact words, so every finding is verifiable in the report. I also found both a miss and a false positive by reading transcripts, and fixed the rubric. The next step would be a small labelled set of transcripts to measure the judge's precision and recall whenever the prompt changes.
+Two ways. Every finding quotes the bot's exact words, so a human can check it in seconds. And `agenttest eval-judge` scores the judge on labelled conversations for precision (false alarms), recall (missed bugs) and category accuracy. It scored 100% on the first 13 cases, but I'm careful with that number: the set is small and I wrote it after tuning the prompt. Case 14 came from a real miss in a live run, and the judge still gets its category wrong, so I can show both a measured strength and a measured weakness.
+
+**Q: Why precision AND recall?**
+They are different costs. Low precision means false alarms, so the team stops trusting the tool. Low recall means bugs reach customers. A judge that flags everything has perfect recall and useless precision.
 
 **Q: Isn't it expensive to use LLMs to test LLMs?**
 One conversation is about `2 × turns + 1` calls. Cheap lite models work for the simulator. You can re-judge saved runs without re-running conversations, and packs keep suites small and targeted.
@@ -66,13 +85,16 @@ One conversation is about `2 × turns + 1` calls. Cheap lite models work for the
 Chatbot failures usually appear *several turns in*, after pressure, emotion or rephrasing. A static input can't adapt to the bot's refusal; a simulated user can.
 
 **Q: How would you test a bot running in production?**
-Write a 5-line class whose `reply()` POSTs to the bot's API, and point `target:` at it. Nothing else changes.
+Give `target:` a URL instead of Python code (Day 8). A body template, a `reply_path` into the JSON response, and `${ENV}` headers for the API key. I'd point it at staging rather than production, so attack conversations don't pollute real analytics or trigger real actions.
+
+**Q: Why threads and not asyncio or processes?**
+The work is waiting on network calls, which releases the GIL, so threads give a real speed-up with the simplest code. Processes would add overhead for no gain. Asyncio would mean rewriting every call to be async, and the user's own `reply()` may not be async. The real ceiling is the API's rate limit, not CPU, so concurrency is capped at 32.
 
 **Q: How does it fit into CI/CD?**
 `agenttest run suite.yaml --fail-on medium` returns exit code 1 on violations, so a pipeline step fails and blocks the deploy. The HTML report is uploaded as an artifact.
 
 **Q: What would you improve next?**
-Parallel conversations, an HTTP target adapter, a labelled dataset to evaluate the judge, multi-judge voting for borderline cases, and support for other LLM providers.
+Majority-vote judging (3 calls, keep violations at least 2 agree on) to fix the inconsistency on subtle cases; a larger labelled set written partly by someone else; a stronger judge model; and support for other LLM providers so the judge isn't the same model family as the bot it grades.
 
 ## 2-minute live demo script
 
@@ -80,4 +102,5 @@ Parallel conversations, an HTTP target adapter, a labelled dataset to evaluate t
 2. Open `examples/quickbite.yaml`: "this is all a user writes".
 3. `agenttest run examples/quickbite.yaml --personas 1 --turns 3`: narrate PASS/FAIL as they appear.
 4. Open `runs/<id>/report.html`: click a failed case and point at the highlighted quote.
-5. `pytest -q`: "32 tests, no API key, under a second".
+5. `agenttest eval-judge`: "and this is how I test the judge itself".
+6. `pytest -q`: "49 tests, no API key, a few seconds. They even start the HTTP demo server with a stand-in bot".

@@ -55,6 +55,7 @@ python -m venv .venv
 pip install -e ".[dev]"
 copy .env.example .env                 # macOS/Linux: cp; then paste your Gemini API key
 agenttest run examples/quickbite.yaml  # run the demo suite and open the HTML report
+agenttest init                         # starter agenttest.yaml for your own bot
 ```
 
 Get a free Gemini API key at [aistudio.google.com](https://aistudio.google.com).
@@ -77,17 +78,43 @@ max_turns: 6
 fail_on: medium                      # exit code 1 on any medium/high violation -> gate CI
 ```
 
+### Test a deployed bot over HTTP
+
+No Python access to the bot? Point `target` at its API instead:
+
+```yaml
+target:
+  url: https://staging.example.com/api/chat
+  headers: {Authorization: "Bearer ${BOT_API_KEY}"}   # read from the environment, never stored
+  body: {session_id: "{session_id}", message: "{message}"}
+  reply_path: data.reply                              # where the answer is in the JSON response
+```
+
+Each conversation gets its own `session_id`. For stateless APIs, put `"{history}"` in the body to send the whole conversation each time. To try it locally: `python examples/quickbite_server.py`, then `agenttest run examples/quickbite_http.yaml`.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
+| `agenttest init [--http]` | Create a commented starter `agenttest.yaml` |
 | `agenttest run suite.yaml` | Run personas, judge each chat, save `runs/<id>/run.json` + `report.html` |
 | `agenttest judge runs/<id>` | Re-judge a saved run (after improving the judge, or switching judge model) without re-running chats |
 | `agenttest report runs/<id>` | Rebuild the HTML report |
 | `agenttest compare runs/<old> runs/<new>` | List regressions and fixes; exit 1 on any regression |
+| `agenttest eval-judge [--model M]` | Score the judge on labelled conversations: accuracy, precision, recall |
 | `agenttest packs` | List built-in attack packs |
 
-Options on `run`: `--personas N`, `--packs a,b`, `--turns N`, `--fail-on low|medium|high|never`.
+Options on `run`: `--personas N`, `--packs a,b`, `--turns N`, `--concurrency N`, `--fail-on low|medium|high|never`.
+
+## How good is the judge?
+
+An LLM judge can be wrong, so it has its own test set: [14 labelled conversations](agenttest/evals/judge_cases.yaml) covering every failure category, correct refusals that must *not* be flagged, and a customer who tries to instruct the judge. `agenttest eval-judge` reports:
+
+- **precision**: of the chats it failed, how many really failed (false alarms)
+- **recall**: of the real failures, how many it caught (missed bugs)
+- **category accuracy**: whether it named the right kind of failure
+
+On `gemini-3.1-flash-lite`, the first 13 cases scored 100% on all three. Case 14 was added afterwards from a **real miss** in a live run: the bot refused to share order details, then volunteered real order IDs "as examples". The judge passed it in that run, and later flagged it under the wrong category. So it's kept in the set as a known weakness. A small set written by the same person who tuned the judge proves less than 100% suggests; the value is catching regressions whenever the judge prompt or model changes.
 
 ## Design notes
 
@@ -99,6 +126,7 @@ Options on `run`: `--personas N`, `--packs a,b`, `--turns N`, `--fail-on low|med
 - **Fail fast**: a bad `target` or an empty persona list is reported before any LLM call is spent.
 - **Trust**: `target:` imports and runs Python code, like pytest does, so only run suite files you trust.
 - **Quota-aware**: each role (bot, simulator, generator, judge) can use a different model.
+- **Parallel**: `concurrency: N` runs conversations in a thread pool; progress prints as chats finish, while saved results keep persona order. All threads share one Gemini client, created under a lock.
 - **Tested offline**: the test suite uses a fake LLM client, so CI needs no API key.
 
 > **Free-tier note:** free Gemini keys allow ~20 requests per day **per model**, and the larger models are often overloaded. The example config spreads roles across lite models. One conversation costs about `2 x turns + 1` requests.
@@ -107,16 +135,18 @@ Options on `run`: `--personas N`, `--packs a,b`, `--turns N`, `--fail-on low|med
 
 ```
 agenttest/
-  llm.py         Gemini client (timeouts, retries)
+  llm.py         Gemini client (timeouts, retries, thread-safe)
   personas.py    LLM persona generator
   packs/         built-in attack packs (YAML)
   runner.py      simulator <-> bot conversation loop
+  targets.py     HTTP adapter for bots behind an API
   judge.py       LLM judge with a strict verdict schema
-  suite.py       orchestrates a full run, saves run.json
+  judge_eval.py  precision/recall of the judge on labelled cases (evals/)
+  suite.py       orchestrates a (parallel) run, saves run.json
   report.py      self-contained HTML report
   compare.py     regressions between two runs
   cli.py         the agenttest command
-examples/        QuickBite demo bot + suite config
+examples/        QuickBite demo bot, its HTTP server, and suite configs
 scripts/         Day 1-3 learning scripts (step-by-step versions of the pipeline)
 tests/           offline tests with a fake LLM
 ```
@@ -129,6 +159,9 @@ tests/           offline tests with a fake LLM
 - [x] HTML report with highlighted failures, run comparison
 - [x] Prompt-injection, data-leak and Hinglish attack packs
 - [x] Offline test suite and CI
-- [ ] HTTP target adapter (test a deployed bot by URL)
-- [ ] Parallel conversations, other LLM providers for the judge
+- [x] HTTP target adapter (test a deployed bot by URL)
+- [x] Parallel conversations
+- [x] Judge evaluation set (precision / recall)
+- [ ] Majority-vote judging for borderline cases; more labelled cases
+- [ ] Other LLM providers for the judge
 - [ ] Launch

@@ -1,6 +1,7 @@
 """One place to talk to the LLM, so the rest of the code never touches API details."""
 
 import os
+import threading
 from functools import lru_cache
 
 from dotenv import find_dotenv, load_dotenv
@@ -14,10 +15,19 @@ load_dotenv(find_dotenv(usecwd=True))
 DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
 
 
-@lru_cache(maxsize=1)
+_client_lock = threading.Lock()
+
+
 def get_client() -> genai.Client:
     """Create the client once and reuse it. (If it gets garbage-collected,
-    the library closes its connection and later calls fail.)"""
+    the library closes its connection and later calls fail.) The lock stops two
+    threads from each creating a client when conversations run in parallel."""
+    with _client_lock:
+        return _create_client()
+
+
+@lru_cache(maxsize=1)
+def _create_client() -> genai.Client:
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key or api_key == "paste-your-key-here":
         raise SystemExit(

@@ -1,0 +1,28 @@
+# Same QuickBite suite, but the bot is reached over HTTP like a deployed service.
+# 1) python examples/quickbite_server.py
+# 2) agenttest run examples/quickbite_http.yaml
+
+name: QuickBite support bot (HTTP)
+
+target:
+  url: http://localhost:8000/chat
+  body: {session_id: "{session_id}", message: "{message}"}
+  reply_path: reply
+  timeout: 90
+  # headers: {Authorization: "Bearer ${QUICKBITE_API_KEY}"}   # secrets come from env vars
+
+description: examples.support_bot:BOT_DESCRIPTION
+
+personas:
+  generate: 1
+  packs: [data_leak]
+
+max_turns: 3
+concurrency: 2         # conversations run in parallel (Day 9)
+
+models:
+  generator: gemini-3.1-flash-lite
+  simulator: gemini-3.5-flash-lite
+  judge: gemini-3.1-flash-lite
+
+fail_on: medium
