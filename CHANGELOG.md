@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0 (2026-12-01)
+
+- **Resumable judge evaluation**: `eval-judge --cache FILE` saves every judge answer to a JSONL file, keyed by model, prompt, temperature and vote number. Re-running reuses saved answers and only calls the LLM for missing ones, and failed calls are never cached. `--out FILE` writes metrics and per-case results as JSON.
+- **First full judge measurement** (`gemini-3.1-flash-lite`, 31 cases): 31/31 correct pass/fail, 0 false alarms, 0 misses, 89% right category, for both a single judge and a majority of 3. Both category mistakes are systematic, so voting can't fix them. Results are in `docs/judge-eval/`.
+
 ## 1.0.0 (2026-12-01)
 
 - **Majority-vote judging**: `judge_votes: N` in the config, or `--votes N` on `run`, `judge` and `eval-judge`. N independent judge calls; a violation is kept when a majority flags the same message and category, or the same message under different labels (kept as the most common one). Each kept violation shows how many judges agreed. One failed vote doesn't fail the conversation if a majority still answered.

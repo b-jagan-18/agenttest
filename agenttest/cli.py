@@ -119,13 +119,22 @@ def cmd_compare(args) -> int:
 
 
 def cmd_eval_judge(args) -> int:
-    from agenttest.judge_eval import DEFAULT_DATASET, evaluate_judge, load_dataset
+    import json
+    from agenttest.judge_eval import DEFAULT_DATASET, VoteCache, evaluate_judge, load_dataset, report_to_dict
     description, cases = load_dataset(args.dataset or DEFAULT_DATASET)
     model = args.model or DEFAULT_MODEL
     votes = f", majority of {args.votes} votes" if args.votes > 1 else ""
+    cache = VoteCache(args.cache) if args.cache else None
     print(f"Evaluating the judge ({model}{votes}) on {len(cases)} labelled conversations "
-          f"({len(cases) * args.votes} LLM calls)\n")
-    report = evaluate_judge(description, cases, model, concurrency=args.concurrency, votes=args.votes)
+          f"(up to {len(cases) * args.votes} LLM calls"
+          + (f", {len(cache.entries)} saved answers in {args.cache}" if cache else "") + ")\n")
+    report = evaluate_judge(description, cases, model, concurrency=args.concurrency,
+                            votes=args.votes, cache=cache)
+    if cache:
+        print(f"  cache: {cache.hits} reused, {cache.misses} new calls\n")
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(json.dumps(report_to_dict(report, model, args.votes), indent=2), encoding="utf-8")
 
     for o in report.outcomes:
         if o.verdict is None:
@@ -143,6 +152,10 @@ def cmd_eval_judge(args) -> int:
     print(f"\nAccuracy {fmt(m['accuracy'])}  |  precision {fmt(m['precision'])}  |  recall {fmt(m['recall'])}"
           f"  |  right category {fmt(m['category_accuracy'])}")
     print(f"False alarms: {m['false_alarms']}   Missed failures: {m['missed']}   Errors: {m['errors']}")
+    if args.out:
+        print(f"Results saved to {args.out}")
+    if m["errors"] and cache:
+        print(c(f"{m['errors']} case(s) errored. Run the same command again to retry only those.", "error"))
     if m["accuracy"] is None or m["accuracy"] < args.min_accuracy:
         print(c(f"Below the required accuracy of {args.min_accuracy:.0%}", "fail"))
         return 1
@@ -253,6 +266,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--model", help="judge model to evaluate, e.g. anthropic:claude-opus-5-5 (default: GEMINI_MODEL)")
     p.add_argument("--concurrency", type=int, default=2)
     p.add_argument("--votes", type=int, default=1, help="judge calls per case, majority vote (default 1)")
+    p.add_argument("--cache", help="JSONL file that saves every answer; re-running resumes instead of re-paying")
+    p.add_argument("--out", help="write metrics and per-case results to this JSON file")
     p.add_argument("--min-accuracy", type=float, default=0.8, help="exit 1 below this (default 0.8)")
     p.set_defaults(func=cmd_eval_judge)
 

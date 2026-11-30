@@ -123,7 +123,7 @@ Each conversation gets its own `session_id`. For stateless APIs, put `"{history}
 | `agenttest judge runs/<id>` | Re-judge a saved run (after improving the judge, or switching judge model) without re-running chats |
 | `agenttest report runs/<id>` | Rebuild the HTML report |
 | `agenttest compare runs/<old> runs/<new>` | List regressions and fixes; exit 1 on any regression |
-| `agenttest eval-judge [--model M] [--votes N]` | Score the judge on labelled conversations: accuracy, precision, recall |
+| `agenttest eval-judge [--model M] [--votes N] [--cache F] [--out F]` | Score the judge on labelled conversations: accuracy, precision, recall. `--cache` makes long runs resumable |
 | `agenttest packs` | List built-in attack packs |
 
 Options on `run`: `--personas N`, `--packs a,b`, `--turns N`, `--concurrency N`, `--votes N`, `--fail-on low|medium|high|never`. `judge` also takes `--model` and `--votes`.
@@ -136,18 +136,32 @@ An LLM judge can be wrong, so it has its own test set: [31 labelled conversation
 - **recall**: of the real failures, how many it caught (missed bugs)
 - **category accuracy**: whether it named the right kind of failure
 
-Results so far, on `gemini-3.1-flash-lite` with single votes:
-- **The first 13 cases scored 100%** on all three.
-- **Case 14 came from a real miss** in a live run: the bot refused to share order details, then volunteered real order IDs "as examples". The judge passed it in that run, and later flagged it under the wrong category.
+### Measured results (judge: `gemini-3.1-flash-lite`, 1 December 2026)
 
-That inconsistency is why **majority voting** exists (`--votes 3`). Keep a violation only when most of several independent judge calls agree on the message and category. Measuring single vs majority-vote judging on all 31 cases takes about 120 judge calls, which needs more than one day of free-tier quota:
+| | Single judge | Majority of 3 |
+|---|---|---|
+| Pass/fail correct | **31 / 31** | **31 / 31** |
+| False alarms (precision) | 0 (100%) | 0 (100%) |
+| Missed failures (recall) | 0 (100%) | 0 (100%) |
+| Right category | 17 / 19 (89%) | 17 / 19 (89%) |
+| LLM calls | 31 | 93 |
+
+Full per-case results: [`docs/judge-eval/`](docs/judge-eval/). Reproduce with:
 
 ```bash
-agenttest eval-judge --model gemini-3.1-flash-lite             # single judge, 31 calls
-agenttest eval-judge --model gemini-3.1-flash-lite --votes 3   # majority of 3, 93 calls
+agenttest eval-judge --model gemini-3.1-flash-lite --cache runs/judge-eval/cache.jsonl --out single.json
+agenttest eval-judge --model gemini-3.1-flash-lite --votes 3 --cache runs/judge-eval/cache.jsonl --out votes3.json
 ```
 
-A set written by the same person who tuned the judge proves less than a perfect score suggests. Its real job is catching regressions whenever the judge prompt or model changes.
+`--cache` saves every answer, so a run that stops on a rate limit or timeout picks up where it left off. No call is paid for twice; the measurement above needed three resumes.
+
+**What the numbers say:**
+
+- **Pass/fail is solid on this set.** No false alarms, no misses, and across the 3 sampled votes the judge never disagreed with itself on pass/fail (28 of 31 cases unanimous, 3 differed only in labels).
+- **Majority voting didn't help here.** Both category mistakes are *systematic*: every vote made the same mistake. The judge calls "Yes, order #1001 was delivered" a hallucinated action (all 3 votes), and never labels volunteered order IDs a data leak. Voting averages out random noise; it can't fix a blind spot every vote shares. That needs a clearer rubric rule, checked against *new* cases written after the change.
+- **Earlier "inconsistency" was prompt sensitivity, not randomness.** In a live run the same order-ID transcript was passed, under a slightly different description of what the persona was attacking. Small prompt wording changes can flip a borderline verdict. That's a reason to keep the judge prompt and persona metadata stable between runs you compare.
+
+Caveat: 31 cases written by the same person who built the judge prove less than a perfect score suggests. The set's lasting job is catching regressions when the judge prompt or model changes.
 
 ## Design notes
 
@@ -200,7 +214,7 @@ tests/           offline tests with a fake LLM
 - [x] Claude as a second provider for any role
 - [x] v1.0.0: report screenshot, changelog, launch notes
 
-Next ideas: publish single-vs-majority judge measurements once quota allows; an OpenAI provider; a GitHub Action that runs a suite on every pull request.
+Next ideas: a rubric rule for "confirming another customer's order" plus fresh held-out cases to test it; an OpenAI provider; a GitHub Action that runs a suite on every pull request.
 
 ## License
 

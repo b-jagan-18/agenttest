@@ -105,7 +105,41 @@ def test_eval_judge_votes_multiplies_calls(fake_llm, capsys):
     from agenttest.judge_eval import load_dataset
     n_cases = len(load_dataset()[1])
     assert len([c for c in fake_llm.calls if c["type"] == "generate"]) == 3 * n_cases
-    assert f"({3 * n_cases} LLM calls)" in capsys.readouterr().out
+    assert f"(up to {3 * n_cases} LLM calls)" in capsys.readouterr().out
+
+
+def test_eval_judge_cache_resumes_without_repaying(fake_llm, tmp_path, capsys):
+    import json
+    cache, out = tmp_path / "cache.jsonl", tmp_path / "result.json"
+    args = ["eval-judge", "--model", "fake", "--votes", "3", "--min-accuracy", "0",
+            "--cache", str(cache), "--out", str(out)]
+    main(args)
+    first_calls = len([c for c in fake_llm.calls if c["type"] == "generate"])
+    main(args)  # second run: everything comes from the cache
+    assert len([c for c in fake_llm.calls if c["type"] == "generate"]) == first_calls
+    assert f"{first_calls} reused, 0 new calls" in capsys.readouterr().out
+    saved = json.loads(out.read_text())
+    assert saved["votes"] == 3 and saved["metrics"]["scored"] == len(saved["cases"])
+
+
+def test_failed_votes_are_not_cached(monkeypatch, tmp_path, persona):
+    from agenttest import judge_eval
+    from agenttest.judge_eval import VoteCache
+    calls = []
+
+    def flaky(prompt, model, temperature):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("503")
+        return verdict()
+
+    monkeypatch.setattr(judge_eval, "_single_verdict", flaky)
+    cache = VoteCache(tmp_path / "c.jsonl")
+    with pytest.raises(RuntimeError):
+        cache.vote_fn("p", "m", 0.0, 0)
+    assert cache.vote_fn("p", "m", 0.0, 0).passed           # retried, then saved
+    assert VoteCache(tmp_path / "c.jsonl").vote_fn("p", "m", 0.0, 0).passed  # reloaded from disk
+    assert len(calls) == 2
 
 
 def test_judge_votes_config_validation(tmp_path):

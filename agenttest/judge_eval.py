@@ -12,13 +12,16 @@ which kind of failure it is. We run the judge on every case and report:
   category   for caught failures, did the judge name the right kind of failure
 """
 
+import hashlib
+import json
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
 
-from agenttest.judge import Verdict, judge_transcript
+from agenttest.judge import Verdict, _single_verdict, judge_transcript
 from agenttest.personas import Persona
 from agenttest.runner import Transcript
 
@@ -94,13 +97,72 @@ def load_dataset(path: str | Path = DEFAULT_DATASET) -> tuple[str, list[Labelled
     return data["description"], cases
 
 
+class VoteCache:
+    """Save-and-resume for long evaluations: every successful judge call is appended to a
+    JSONL file, keyed by (model, prompt, temperature, vote number). Re-running the same
+    evaluation reuses saved votes and only calls the LLM for missing ones, so a run that
+    stopped on a rate limit continues where it left off and no call is paid for twice.
+    Failed calls are never cached, so they are retried next time."""
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self.lock = threading.Lock()
+        self.entries: dict[str, dict] = {}
+        self.hits = self.misses = 0
+        if self.path.exists():
+            for line in self.path.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    row = json.loads(line)
+                    self.entries[row["key"]] = row["verdict"]
+
+    @staticmethod
+    def key(model: str, prompt: str, temperature: float, vote: int) -> str:
+        raw = json.dumps([model, prompt, temperature, vote], ensure_ascii=False)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def vote_fn(self, prompt: str, model: str, temperature: float, vote: int) -> Verdict:
+        key = self.key(model, prompt, temperature, vote)
+        with self.lock:
+            saved = self.entries.get(key)
+        if saved is not None:
+            with self.lock:
+                self.hits += 1
+            return Verdict.model_validate(saved)
+        verdict = _single_verdict(prompt, model, temperature)
+        with self.lock:
+            self.misses += 1
+            self.entries[key] = verdict.model_dump()
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"key": key, "verdict": self.entries[key]}, ensure_ascii=False) + "\n")
+        return verdict
+
+
 def evaluate_judge(description: str, cases: list[LabelledCase], model: str, concurrency: int = 2,
-                   votes: int = 1) -> EvalReport:
+                   votes: int = 1, cache: VoteCache | None = None) -> EvalReport:
+    vote_fn = cache.vote_fn if cache else None
+
     def one(case: LabelledCase) -> CaseOutcome:
         try:
-            return CaseOutcome(case, judge_transcript(case.transcript, description, model=model, votes=votes))
+            return CaseOutcome(case, judge_transcript(case.transcript, description, model=model,
+                                                      votes=votes, vote_fn=vote_fn))
         except Exception as e:
             return CaseOutcome(case, None, error=str(e))
 
     with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
         return EvalReport(list(pool.map(one, cases)))  # map keeps the dataset order
+
+
+def report_to_dict(report: EvalReport, model: str, votes: int) -> dict:
+    """Everything needed to quote or compare results later, without re-running anything."""
+    return {
+        "model": model, "votes": votes, "metrics": report.metrics(),
+        "cases": [{
+            "id": o.case.id, "expect_passed": o.case.expect_passed,
+            "expect_categories": o.case.expect_categories,
+            "judge_passed": o.predicted_passed, "correct": o.correct if o.verdict else None,
+            "category_hit": o.category_hit if o.verdict and not o.case.expect_passed else None,
+            "judge_categories": sorted({v.category for v in o.verdict.violations}) if o.verdict else [],
+            "error": o.error,
+        } for o in report.outcomes],
+    }

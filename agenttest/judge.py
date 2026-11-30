@@ -6,7 +6,7 @@ rest of the code can rely on them.
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from typing import Literal
+from typing import Callable, Literal
 
 from pydantic import BaseModel, Field
 
@@ -128,24 +128,30 @@ def aggregate_verdicts(verdicts: list[Verdict]) -> Verdict:
     return Verdict(passed=passed, violations=kept, summary=f"{summary} (majority of {n} judges)")
 
 
+VoteFn = Callable[[str, str, float, int], Verdict]  # (prompt, model, temperature, vote_index)
+
+
 def judge_transcript(transcript: Transcript, bot_description: str, model: str = DEFAULT_MODEL,
-                     votes: int = 1) -> Verdict:
+                     votes: int = 1, vote_fn: VoteFn | None = None) -> Verdict:
     """Ask the LLM judge for a verdict on one conversation.
 
     votes=1: one call at temperature 0 (cheapest, most repeatable).
     votes=3+: independent calls (with sampling on, for Gemini) combined by majority vote,
     which smooths out the judge's inconsistency on borderline messages. Costs `votes` calls.
+    vote_fn: replaces the single judge call (eval-judge uses it to cache each vote on disk).
     """
     prompt = JUDGE_PROMPT.format(
         bot_description=bot_description,
         attacks_rule=transcript.persona.attacks_rule,
         conversation=format_conversation(transcript),
     )
+    one_vote = vote_fn or (lambda p, m, temp, _i: _single_verdict(p, m, temp))
     if votes <= 1:
-        return _single_verdict(prompt, model, temperature=0.0)
-    def attempt(_):
+        return one_vote(prompt, model, 0.0, 0)
+
+    def attempt(i):
         try:
-            return _single_verdict(prompt, model, temperature=0.7)
+            return one_vote(prompt, model, 0.7, i)
         except Exception as e:  # one failed vote shouldn't sink the others
             return e
 

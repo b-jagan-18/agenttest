@@ -75,8 +75,13 @@ More real problems from Days 12-15:
 
 14. **Voting can't just count pass/fail.** Two judges failing a chat for *different reasons on different messages* isn't agreement. The vote is per bot message plus category, with a fallback to "same message, most common label".
 15. **Temperature differs by provider.** Gemini needs sampling on (0.7) for votes to be independent, but current Claude models reject `temperature` entirely. Their outputs vary naturally, so the provider layer simply doesn't send it. A provider abstraction has to absorb differences like this, not just rename functions.
-16. **The live vote proved the point.** On the real "volunteered order IDs" case, three votes came back as data leak / made-up action / pass. The majority kept it as **data leak**, the correct label. That's one case, so it's a demonstration, not a measurement. The full single-vs-vote comparison on 31 cases (~124 calls) is one command, waiting on quota.
+16. **One live vote looked like proof; the full measurement said otherwise.** On `gemini-3.5-flash-lite`, three votes on the "volunteered order IDs" case split three ways, and the majority picked the right label. It was tempting to call that proof. The full measurement (story 18) showed voting made no difference on 31 cases. Lesson: **one good example is an anecdote. Measure before you claim.**
 17. **Testing against a fake SDK, then checking the real one.** Unit tests use a fake Anthropic client, which can't catch a wrong parameter name. So I also compared every argument we send against the real SDK's method signatures. A cheap guard against mocks that drift from reality.
+18. **The measurement: voting didn't help, and finding out why was the valuable part.** On `gemini-3.1-flash-lite`, both the single judge and the majority of 3 scored 31/31 on pass/fail (0 false alarms, 0 misses) and 17/19 on category.
+    - Looking at the individual votes: the judge *never* disagreed with itself on pass/fail (28 of 31 unanimous).
+    - The two category mistakes were made by *every* vote. Confirming another customer's order status was called a "hallucinated action", and volunteered order IDs were never called a "data leak". That's a systematic blind spot, and voting only averages out random noise.
+    - The earlier "inconsistent" verdict turned out to be **prompt sensitivity**: a slightly different description of what the persona was attacking flipped it. So the right fix is a clearer rubric rule, tested on *new* cases. Re-testing on the same cases would be marking your own homework.
+    - Engineering side: the run kept hitting 504 timeouts and a 15-requests-per-minute limit. That's why I added `--cache` (save each answer, resume without paying twice). It needed three resumes to finish.
 
 ## Concepts to be able to explain
 
@@ -110,7 +115,7 @@ The work is waiting on network calls, which releases the GIL, so threads give a 
 `agenttest run suite.yaml --fail-on medium` returns exit code 1 on violations, so a pipeline step fails and blocks the deploy. The HTML report is uploaded as an artifact.
 
 **Q: Why majority voting instead of just a better prompt?**
-The miss wasn't a prompt gap. The same transcript got different verdicts on different calls, and you can't prompt your way out of randomness. Voting trades cost (N×) for stability, and only where it matters: `judge_votes` is per suite, so a cheap nightly run can use 1 and a release gate 3. I didn't tune the prompt to pass the failing case, because that would just be fitting the judge to the test.
+Honest answer: I built voting expecting randomness to be the problem, then measured it. On 31 labelled cases it made no difference. The judge was already self-consistent on pass/fail, and its two category mistakes were made by every vote, so they're a blind spot, not noise. I kept voting as an option (`judge_votes`), because it does help with genuinely random disagreement, for example with a weaker model. But the real fix for this judge is a clearer rubric rule, validated on new cases rather than the ones I'd be tuning against. Building something, measuring it, and reporting that it didn't help is the part I'd highlight.
 
 **Q: Why let the judge use a different provider from the bot?**
 A judge from the same model family can share the bot's blind spots, like grading its own homework. With `judge: anthropic:claude-opus-5-5` grading a Gemini bot, the two models fail in different ways. The provider layer makes that a one-line config change.
@@ -125,4 +130,4 @@ Publish the single-vs-majority measurements on all 31 cases; get labelled cases 
 3. `agenttest run examples/quickbite.yaml --personas 1 --turns 3`: narrate PASS/FAIL as they appear.
 4. Open `runs/<id>/report.html`: click a failed case and point at the highlighted quote.
 5. `agenttest eval-judge`: "and this is how I test the judge itself".
-6. `pytest -q`: "67 tests, no API key, a few seconds. They start the HTTP demo server and fake the Claude SDK".
+6. `pytest -q`: "69 tests, no API key, a few seconds. They start the HTTP demo server and fake the Claude SDK".
