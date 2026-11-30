@@ -48,6 +48,14 @@ mark { background:var(--mark); color:inherit; padding:0 2px; border-radius:3px }
   border:1px dashed var(--border); color:var(--muted); overflow-wrap:anywhere }
 .tool code { color:var(--text); font-weight:600 }
 .tool.bad { border-color:var(--fail) } .tool.ok { border-color:var(--pass) }
+.findings li.dropped { opacity:.7; border-style:dashed }
+.findings li.dropped blockquote { text-decoration:line-through }
+.tag { font-size:11px; font-weight:700; text-transform:uppercase; padding:1px 6px; border-radius:5px; border:1px solid var(--border); color:var(--muted) }
+details.usage { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:10px 16px; margin:-8px 0 18px; font-size:14px }
+details.usage summary { cursor:pointer; color:var(--muted) }
+details.usage table { width:100%; border-collapse:collapse; margin-top:10px; font-size:13px }
+details.usage th, details.usage td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--border) }
+details.usage .muted { font-size:12px }
 .findings ul { list-style:none; padding:0; margin:0 }
 .findings li { border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:8px; font-size:14px }
 .findings p { margin:6px 0 0 }
@@ -69,6 +77,7 @@ blockquote { margin:6px 0 0; padding-left:10px; border-left:3px solid var(--bord
     <div class="l">violations &middot; 0 high, 3 med, 0 low</div></div>
   <div class="card cats"><div class="l">By category</div><ul><li><span>Hallucinated action</span><b>3</b></li></ul></div>
 </div>
+
 <div class="filters">
   <button class="on" data-f="all">All (4)</button>
   <button data-f="fail">Failed (1)</button>

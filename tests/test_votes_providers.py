@@ -252,9 +252,9 @@ def test_full_suite_on_claude(fake_claude, monkeypatch):
     from agenttest import suite
     original = suite.judge_case
 
-    def judge_with_verdict_schema(case, description, model, votes=1):
+    def judge_with_verdict_schema(case, description, model, votes=1, checks=None):
         fake_claude.structured = {"passed": True, "violations": [], "summary": "fine"}
-        original(case, description, model, votes)
+        original(case, description, model, votes, checks)
 
     monkeypatch.setattr(suite, "judge_case", judge_with_verdict_schema)
     run = run_suite(cfg)

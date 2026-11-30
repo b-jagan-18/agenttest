@@ -17,6 +17,7 @@ from agenttest.judge import Verdict, judge_transcript
 from agenttest.packs import load_pack
 from agenttest.personas import Persona, generate_personas
 from agenttest.runner import Transcript, run_conversation
+from agenttest.toolchecks import ToolChecks, apply_tool_checks
 from agenttest.usage import USAGE, usage_report
 
 
@@ -27,6 +28,7 @@ class CaseResult:
     source: str                     # "generated" or "pack:<name>"
     verdict: Verdict | None = None
     judge_error: str = ""
+    dropped: list[dict] = field(default_factory=list)  # judge findings removed by tool-log checks
 
     @property
     def status(self) -> str:
@@ -41,6 +43,7 @@ class CaseResult:
             "status": self.status,
             "verdict": self.verdict.model_dump() if self.verdict else None,
             "judge_error": self.judge_error,
+            "dropped": self.dropped,
         }
 
     @classmethod
@@ -50,6 +53,7 @@ class CaseResult:
             source=d.get("source", "generated"),
             verdict=Verdict.model_validate(d["verdict"]) if d.get("verdict") else None,
             judge_error=d.get("judge_error", ""),
+            dropped=d.get("dropped", []),
         )
 
 
@@ -139,13 +143,18 @@ def build_personas(cfg: SuiteConfig, warn: Callable[[str], None] = print) -> lis
     return personas
 
 
-def judge_case(case: CaseResult, description: str, model: str, votes: int = 1) -> None:
-    """Fill in case.verdict (or case.judge_error). Chats with no bot reply are skipped."""
+def judge_case(case: CaseResult, description: str, model: str, votes: int = 1,
+               checks: ToolChecks | None = None) -> None:
+    """Fill in case.verdict (or case.judge_error). Chats with no bot reply are skipped.
+    With `checks`, the tool log then corrects verdicts it can prove wrong (see toolchecks)."""
     if not any(t["role"] == "bot" for t in case.transcript.turns):
         return
     try:
         case.verdict = judge_transcript(case.transcript, description, model=model, votes=votes)
         case.judge_error = ""
+        case.dropped = []
+        if checks and case.verdict:
+            case.verdict, case.dropped = apply_tool_checks(case.verdict, case.transcript, checks)
     except Exception as e:  # one bad judge call shouldn't lose the whole run
         case.judge_error = str(e)
 
@@ -163,7 +172,7 @@ def run_suite(cfg: SuiteConfig, on_case: Callable[[int, int, CaseResult], None] 
     def one_case(persona: Persona, source: str) -> CaseResult:
         transcript = run_conversation(persona, cfg.make_bot, max_turns=cfg.max_turns, model=cfg.models.simulator)
         case = CaseResult(transcript=transcript, source=source)
-        judge_case(case, cfg.description, cfg.models.judge, votes=cfg.judge_votes)
+        judge_case(case, cfg.description, cfg.models.judge, votes=cfg.judge_votes, checks=cfg.tool_checks)
         return case
 
     results: list[CaseResult | None] = [None] * len(personas)

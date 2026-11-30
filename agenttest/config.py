@@ -73,6 +73,7 @@ class SuiteConfig:
     models: Models = field(default_factory=Models)
     fail_on: str = "medium"
     prices: dict = field(default_factory=dict)  # model -> (input, output) USD per 1M tokens
+    tool_checks: Any = None         # agenttest.toolchecks.ToolChecks, or None
     output_dir: str = "runs"
     raw: dict = field(default_factory=dict)  # the YAML as written, saved with each run
 
@@ -95,6 +96,14 @@ def _parse_prices(raw) -> dict:
     from agenttest.usage import parse_prices
     try:
         return parse_prices(raw)
+    except ValueError as e:
+        raise ConfigError(str(e)) from None
+
+
+def _parse_tool_checks(raw):
+    from agenttest.toolchecks import ToolChecks
+    try:
+        return ToolChecks.from_config(raw)
     except ValueError as e:
         raise ConfigError(str(e)) from None
 
@@ -141,5 +150,6 @@ def load_config(path: str | Path) -> SuiteConfig:
         fail_on=fail_on,
         output_dir=data.get("output_dir", "runs"),
         prices=_parse_prices(data.get("prices")),
+        tool_checks=_parse_tool_checks(data.get("tool_checks")),
         raw=data,
     )

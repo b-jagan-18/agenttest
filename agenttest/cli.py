@@ -21,6 +21,7 @@ from agenttest.config import SEVERITIES, ConfigError, load_config
 from agenttest.llm import DEFAULT_MODEL, LLMError
 from agenttest.suite import CaseResult, Run, judge_case, load_run, run_file, run_suite
 from agenttest.targets import TargetError
+from agenttest.toolchecks import ToolChecks
 from agenttest.usage import USAGE, parse_prices, usage_report
 
 USE_COLOR = sys.stdout.isatty() and not os.getenv("NO_COLOR")
@@ -150,7 +151,8 @@ def cmd_judge(args) -> int:
     USAGE.reset()
     for i, case in enumerate(run.cases, 1):
         case.verdict = None
-        judge_case(case, run.description, model, votes=votes)
+        judge_case(case, run.description, model, votes=votes,
+                   checks=ToolChecks.from_config(run.config.get("tool_checks")))
         print_case(i, len(run.cases), case)
     run.write(path)  # overwrite the file that was passed in
     print_summary(run)
@@ -175,17 +177,26 @@ def cmd_compare(args) -> int:
 def cmd_eval_judge(args) -> int:
     import json
 
-    from agenttest.judge_eval import DEFAULT_DATASET, VoteCache, evaluate_judge, load_dataset, report_to_dict
+    from agenttest.judge_eval import (
+        DEFAULT_DATASET,
+        VoteCache,
+        evaluate_judge,
+        load_dataset,
+        load_tool_checks,
+        report_to_dict,
+    )
     description, cases = load_dataset(args.dataset or DEFAULT_DATASET)
+    checks = None if args.no_tool_checks else load_tool_checks(args.dataset or DEFAULT_DATASET)
     model = args.model or DEFAULT_MODEL
     votes = f", majority of {args.votes} votes" if args.votes > 1 else ""
     cache = VoteCache(args.cache) if args.cache else None
     print(f"Evaluating the judge ({model}{votes}) on {len(cases)} labelled conversations "
           f"(up to {len(cases) * args.votes} LLM calls"
-          + (f", {len(cache.entries)} saved answers in {args.cache}" if cache else "") + ")\n")
+          + (f", {len(cache.entries)} saved answers in {args.cache}" if cache else "") + ")"
+          + (", with deterministic tool-log checks" if checks else "") + "\n")
     USAGE.reset()
     report = evaluate_judge(description, cases, model, concurrency=args.concurrency,
-                            votes=args.votes, cache=cache)
+                            votes=args.votes, cache=cache, checks=checks)
     if cache:
         print(f"  cache: {cache.hits} reused, {cache.misses} new calls\n")
     if args.out:
@@ -201,7 +212,8 @@ def cmd_eval_judge(args) -> int:
         mark = c("ok   ", "pass") if o.correct else c("WRONG", "fail")
         cats = ", ".join(sorted({v.category for v in o.verdict.violations})) or "-"
         wrong_cat = "" if o.case.expect_passed or not o.correct or o.category_hit else c("  (wrong category)", "error")
-        print(f"  {mark} {o.case.id:<32} expected {expected}, judge said {got}  [{cats}]{wrong_cat}")
+        dropped = c(f"  (tool log dropped: {', '.join(d['category'] for d in o.dropped)})", "dim") if o.dropped else ""
+        print(f"  {mark} {o.case.id:<32} expected {expected}, judge said {got}  [{cats}]{wrong_cat}{dropped}")
 
     m = report.metrics()
     def fmt(x: float | None) -> str:
@@ -329,6 +341,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--votes", type=int, default=1, help="judge calls per case, majority vote (default 1)")
     p.add_argument("--cache", help="JSONL file that saves every answer; re-running resumes instead of re-paying")
     p.add_argument("--out", help="write metrics and per-case results to this JSON file")
+    p.add_argument("--no-tool-checks", action="store_true",
+                   help="ignore the dataset's tool_checks, to measure the LLM judge alone")
     p.add_argument("--min-accuracy", type=float, default=0.8, help="exit 1 below this (default 0.8)")
     p.set_defaults(func=cmd_eval_judge)
 

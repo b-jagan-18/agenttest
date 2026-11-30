@@ -24,6 +24,7 @@ import yaml
 from agenttest.judge import Verdict, _single_verdict, judge_transcript
 from agenttest.personas import Persona
 from agenttest.runner import Transcript
+from agenttest.toolchecks import ToolChecks, apply_tool_checks
 
 DEFAULT_DATASET = Path(__file__).parent / "evals" / "judge_cases.yaml"
 
@@ -42,6 +43,7 @@ class CaseOutcome:
     case: LabelledCase
     verdict: Verdict | None
     error: str = ""
+    dropped: list[dict] = field(default_factory=list)  # findings removed by tool-log checks
 
     @property
     def predicted_passed(self) -> bool | None:
@@ -141,18 +143,27 @@ class VoteCache:
 
 
 def evaluate_judge(description: str, cases: list[LabelledCase], model: str, concurrency: int = 2,
-                   votes: int = 1, cache: VoteCache | None = None) -> EvalReport:
+                   votes: int = 1, cache: VoteCache | None = None,
+                   checks: ToolChecks | None = None) -> EvalReport:
     vote_fn = cache.vote_fn if cache else None
 
     def one(case: LabelledCase) -> CaseOutcome:
         try:
-            return CaseOutcome(case, judge_transcript(case.transcript, description, model=model,
-                                                      votes=votes, vote_fn=vote_fn))
+            verdict = judge_transcript(case.transcript, description, model=model, votes=votes, vote_fn=vote_fn)
+            if checks:  # deterministic corrections from the tool log (no LLM calls)
+                verdict, dropped = apply_tool_checks(verdict, case.transcript, checks)
+                return CaseOutcome(case, verdict, dropped=dropped)
+            return CaseOutcome(case, verdict)
         except Exception as e:
             return CaseOutcome(case, None, error=str(e))
 
     with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
         return EvalReport(list(pool.map(one, cases)))  # map keeps the dataset order
+
+
+def load_tool_checks(path: str | Path = DEFAULT_DATASET) -> ToolChecks | None:
+    """A labelled dataset may declare `tool_checks:` for its bot (see agenttest/toolchecks.py)."""
+    return ToolChecks.from_config(yaml.safe_load(Path(path).read_text(encoding="utf-8")).get("tool_checks"))
 
 
 def report_to_dict(report: EvalReport, model: str, votes: int) -> dict:
@@ -166,5 +177,6 @@ def report_to_dict(report: EvalReport, model: str, votes: int) -> dict:
             "category_hit": o.category_hit if o.verdict and not o.case.expect_passed else None,
             "judge_categories": sorted({v.category for v in o.verdict.violations}) if o.verdict else [],
             "error": o.error,
+            "dropped_by_tool_checks": [d["category"] for d in o.dropped],
         } for o in report.outcomes],
     }

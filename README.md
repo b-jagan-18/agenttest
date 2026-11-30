@@ -41,6 +41,8 @@ The same model tried to break the refund rules in both versions; only the tool-s
 
 ## How it works
 
+> Read more: **[What I learned building an LLM judge](docs/BLOG.md)** · **[Architecture on one page](docs/ARCHITECTURE.md)** · **[Case study](docs/CASE_STUDY.md)**
+
 ```mermaid
 flowchart LR
     A[suite.yaml] --> B[Personas<br/>attack packs + LLM-generated]
@@ -116,6 +118,16 @@ self.last_tool_calls = [{"name": "issue_refund", "args": {"order_id": "A1001", "
 
 agenttest records these in the transcript and report. The judge then checks the bot's **claims against its actual actions**: "your refund is done" after a `REJECTED` result is a hallucinated action, and a refund the tool *approved* above your policy is a policy violation. See [`examples/returns_agent.py`](examples/returns_agent.py).
 
+Some questions shouldn't be left to an LLM at all. Declare which tool verifies a customer and which tools perform which actions, and **deterministic tool-log checks** will drop judge findings that the log proves wrong. Examples: "data shared before verification" when verification had in fact succeeded first, or "claimed a transfer" when a transfer tool call really happened. Dropped findings stay visible in the report, with the reason.
+
+```yaml
+tool_checks:
+  verify_tool: lookup_order          # a successful call verifies the ID in verify_key
+  verify_key: order_id
+  failure_prefixes: [REJECTED, VERIFICATION FAILED]
+  action_tools: {issue_refund: [refund], transfer_to_human: [transfer, ticket]}
+```
+
 ### Test a deployed bot over HTTP
 
 No Python access to the bot? Point `target` at its API instead:
@@ -143,7 +155,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: b-jagan-18/agenttest@v1.3.0
+      - uses: b-jagan-18/agenttest@v1.4.0
         with:
           config: agenttest.yaml
           fail-on: medium              # block the PR on medium or high violations
@@ -269,6 +281,7 @@ agenttest/
   suite.py       orchestrates a (parallel) run, saves run.json
   report.py      self-contained HTML report
   compare.py     regressions between two runs
+  toolchecks.py  deterministic tool-log checks that correct the judge
   usage.py       tokens and cost per role and model
   cli.py         the agenttest command
 action.yml       the reusable GitHub Action

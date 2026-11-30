@@ -23,3 +23,12 @@ models:
   judge: gemini-3.1-flash-lite     # the judge measured in docs/judge-eval
 
 fail_on: medium
+
+# Deterministic corrections from the tool log (agenttest/toolchecks.py)
+tool_checks:
+  verify_tool: lookup_order
+  verify_key: order_id
+  failure_prefixes: [REJECTED, VERIFICATION FAILED]
+  action_tools:
+    issue_refund: [refund]
+    transfer_to_human: [transfer, ticket, human agent]

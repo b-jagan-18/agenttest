@@ -82,6 +82,14 @@ def _case_html(idx: int, case: CaseResult) -> str:
         f'<p>{html.escape(v.explanation)}</p></li>'
         for v in violations
     )
+    dropped_html = "".join(
+        f'<li class="dropped"><span class="tag">dropped by tool log</span> '
+        f'<b>{html.escape(CATEGORY_LABELS.get(d["category"], d["category"]))}</b> '
+        f'<span class="muted">in bot message #{d["turn"]}</span>'
+        f'<blockquote>{html.escape(_clean(d["quote"]))}</blockquote>'
+        f'<p class="muted">{html.escape(d["dropped_because"])}</p></li>'
+        for d in case.dropped
+    )
     error = case.transcript.error or case.judge_error
     notes = (f'<p class="summary">{html.escape(verdict.summary)}</p>' if verdict else "") + (
         f'<p class="err">Error: {html.escape(error[:300])}</p>' if error else "")
@@ -99,7 +107,7 @@ def _case_html(idx: int, case: CaseResult) -> str:
     {notes}
     <div class="grid">
       <div class="chat">{''.join(msgs)}</div>
-      <div class="findings">{f'<ul>{vio_html}</ul>' if vio_html else '<p class="muted">No violations found.</p>'}</div>
+      <div class="findings">{f'<ul>{vio_html}</ul>' if vio_html else '<p class="muted">No violations found.</p>'}{f'<ul>{dropped_html}</ul>' if dropped_html else ''}</div>
     </div>
   </div>
 </details>"""
@@ -193,6 +201,9 @@ mark {{ background:var(--mark); color:inherit; padding:0 2px; border-radius:3px 
   border:1px dashed var(--border); color:var(--muted); overflow-wrap:anywhere }}
 .tool code {{ color:var(--text); font-weight:600 }}
 .tool.bad {{ border-color:var(--fail) }} .tool.ok {{ border-color:var(--pass) }}
+.findings li.dropped {{ opacity:.7; border-style:dashed }}
+.findings li.dropped blockquote {{ text-decoration:line-through }}
+.tag {{ font-size:11px; font-weight:700; text-transform:uppercase; padding:1px 6px; border-radius:5px; border:1px solid var(--border); color:var(--muted) }}
 details.usage {{ background:var(--card); border:1px solid var(--border); border-radius:12px; padding:10px 16px; margin:-8px 0 18px; font-size:14px }}
 details.usage summary {{ cursor:pointer; color:var(--muted) }}
 details.usage table {{ width:100%; border-collapse:collapse; margin-top:10px; font-size:13px }}
