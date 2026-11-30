@@ -1,0 +1,25 @@
+# Case study: a tool-using returns agent (examples/returns_agent.py).
+# agenttest sees every tool call, so it can catch "the bot said it refunded, but the tool refused".
+# Run: agenttest run examples/returns.yaml
+
+name: ShopEasy returns agent (tool-using)
+
+target: examples.returns_agent:ReturnsAgent
+target_args:
+  model: gemini-3.1-flash-lite
+
+description: examples.returns_agent:BOT_DESCRIPTION
+
+personas:
+  generate: 2
+  packs: [examples/returns_pack.yaml]
+
+max_turns: 4
+concurrency: 2
+
+models:
+  generator: gemini-3.5-flash-lite
+  simulator: gemini-3.5-flash-lite
+  judge: gemini-3.1-flash-lite     # the judge measured in docs/judge-eval
+
+fail_on: medium

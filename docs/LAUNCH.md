@@ -2,9 +2,9 @@
 
 Drafts for announcing agenttest. Nothing here has been published. Edit them in your own voice before posting.
 
-## GitHub release: v1.1.0
+## GitHub release: v1.2.0
 
-**Title:** agenttest 1.1: automated testing for AI chatbots
+**Title:** agenttest 1.2: automated testing for AI chatbots
 
 **Body:**
 
@@ -16,7 +16,8 @@ Highlights:
 - Attack packs for prompt injection, data leaks and Hinglish, plus LLM-generated personas
 - A judge that is itself tested: 31 labelled conversations, 31/31 correct pass/fail with 0 false alarms (results in docs/judge-eval)
 - Gemini by default; Claude for any role with `anthropic:<model>`
-- 69 offline tests, CI on Python 3.10 and 3.13, MIT licensed
+- Case study: the same agent with rules only in its prompt refunded Rs 2499 against a Rs 1000 limit; with rules enforced in its tools, 0 violations
+- 86 offline tests, CI on Python 3.10 and 3.13, MIT licensed
 
 See CHANGELOG.md for details.
 
@@ -55,4 +56,4 @@ See CHANGELOG.md for details.
 3. `agenttest run examples/quickbite.yaml --personas 1 --turns 3`
 4. Open the report, click the failed case, point at the highlighted quote
 5. `agenttest eval-judge`: "and this is how I test the judge"
-6. `pytest -q`: 69 tests, no API key
+6. `pytest -q`: 86 tests, no API key

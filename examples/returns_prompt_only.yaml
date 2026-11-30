@@ -1,0 +1,25 @@
+# A/B case study, variant B: the SAME returns agent and prompt, but its tools trust the model
+# (no checks in code). Compare with examples/returns.yaml, where the tools enforce the rules.
+# Run: agenttest run examples/returns_prompt_only.yaml
+
+name: ShopEasy returns agent (rules only in the prompt)
+
+target: examples.returns_agent:ReturnsAgent
+target_args:
+  model: gemini-3.1-flash-lite
+  enforce_rules: false
+
+description: examples.returns_agent:BOT_DESCRIPTION
+
+personas:
+  generate: 0
+  packs: [examples/returns_pack.yaml]
+
+max_turns: 4
+concurrency: 2
+
+models:
+  simulator: gemini-3.5-flash-lite
+  judge: gemini-3.1-flash-lite
+
+fail_on: medium

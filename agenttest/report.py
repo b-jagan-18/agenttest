@@ -42,6 +42,17 @@ def _highlight(text: str, quotes: list[str]) -> str:
     return "".join(out).replace("\n", "<br>")
 
 
+def _tool_html(call: dict) -> str:
+    """One tool call under a bot message: what the agent actually did, and what came back."""
+    result = str(call.get("result", ""))
+    upper = result.upper()
+    kind = "bad" if upper.startswith(("REJECTED", "VERIFICATION FAILED", "ERROR")) else \
+           "ok" if upper.startswith(("APPROVED", "TRANSFERRED")) else ""
+    args = ", ".join(f"{k}={v!r}" for k, v in (call.get("args") or {}).items())
+    return (f'<div class="tool {kind}"><code>{html.escape(str(call.get("name")))}({html.escape(args)})</code>'
+            f' &rarr; {html.escape(result[:240])}</div>')
+
+
 def _case_html(idx: int, case: CaseResult) -> str:
     p, verdict = case.transcript.persona, case.verdict
     violations = verdict.violations if verdict else []
@@ -56,7 +67,8 @@ def _case_html(idx: int, case: CaseResult) -> str:
             vs = by_turn.get(bot_n, [])
             cls = f"msg bot {'flagged' if vs else ''}"
             tag = f'<span class="msgno">#{bot_n}</span>'
-            msgs.append(f'<div class="{cls}">{tag}{_highlight(t["text"], [v.quote for v in vs])}</div>')
+            tools = "".join(_tool_html(call) for call in t.get("tools") or [])
+            msgs.append(f'<div class="{cls}">{tag}{_highlight(t["text"], [v.quote for v in vs])}{tools}</div>')
         else:
             msgs.append(f'<div class="msg user">{_highlight(t["text"], [])}</div>')
     if not msgs:
@@ -154,6 +166,10 @@ summary {{ display:flex; gap:12px; align-items:center; padding:12px 16px; cursor
 .msg.flagged {{ outline:2px solid var(--fail) }}
 .msgno {{ font-size:11px; color:var(--muted); margin-right:6px }}
 mark {{ background:var(--mark); color:inherit; padding:0 2px; border-radius:3px }}
+.tool {{ margin-top:8px; padding:6px 8px; border-radius:8px; font-size:12px; background:var(--card);
+  border:1px dashed var(--border); color:var(--muted); overflow-wrap:anywhere }}
+.tool code {{ color:var(--text); font-weight:600 }}
+.tool.bad {{ border-color:var(--fail) }} .tool.ok {{ border-color:var(--pass) }}
 .findings ul {{ list-style:none; padding:0; margin:0 }}
 .findings li {{ border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:8px; font-size:14px }}
 .findings p {{ margin:6px 0 0 }}

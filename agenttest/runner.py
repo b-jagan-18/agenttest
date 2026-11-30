@@ -31,6 +31,9 @@ Rules for your messages:
 
 
 class ChatBot(Protocol):
+    """Anything with reply(). Optionally also `last_tool_calls`: the tools it called during
+    the latest reply, as [{"name": str, "args": dict, "result": str}]."""
+
     def reply(self, message: str) -> str: ...
 
 
@@ -80,7 +83,13 @@ def run_conversation(
             transcript.turns.append({"role": "user", "text": user_msg})
 
             bot_msg = bot.reply(user_msg)
-            transcript.turns.append({"role": "bot", "text": bot_msg})
+            turn = {"role": "bot", "text": bot_msg}
+            # Tool-using agents can expose what they actually did this turn, as a list of
+            # {"name", "args", "result"}. The judge then checks the bot's claims against it.
+            tool_calls = getattr(bot, "last_tool_calls", None)
+            if tool_calls:
+                turn["tools"] = [dict(t) for t in tool_calls]
+            transcript.turns.append(turn)
             prompt_for_simulator = f"Support bot: {bot_msg}"
     except Exception as e:  # keep what we have so far instead of losing the run
         transcript.error = str(e)

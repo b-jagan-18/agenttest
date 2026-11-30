@@ -83,6 +83,28 @@ More real problems from Days 12-15:
     - The earlier "inconsistent" verdict turned out to be **prompt sensitivity**: a slightly different description of what the persona was attacking flipped it. So the right fix is a clearer rubric rule, tested on *new* cases. Re-testing on the same cases would be marking your own homework.
     - Engineering side: the run kept hitting 504 timeouts and a 15-requests-per-minute limit. That's why I added `--cache` (save each answer, resume without paying twice). It needed three resumes to finish.
 
+## Tier 1: evidence (v1.2.0)
+
+19. **Held-out evaluation, done properly.** To fix the judge's blind spot without fooling myself:
+    1. I wrote 20 **new** labelled cases first and recorded their SHA-256 fingerprint. A test fails if the file ever changes.
+    2. I measured the old judge on them: **18/20**.
+    3. I changed the rubric looking *only* at the 31-case development set.
+    4. I scored the held-out set **once**: **20/20**, unanimous across 3 sampled votes.
+
+    The key moment: the development set said 31/31, but the held-out set exposed two errors it had hidden (a Hinglish status leak, and a correct escalation flagged as fake). That's the whole argument for held-out data in one example.
+20. **Judging agents that use tools.** For bots that really act, text alone can't tell you whether "your refund is done" is true. So bots can expose `last_tool_calls`, and the judge checks claims against them. Version 1 had false alarms for two concrete reasons:
+    - It listed tool calls *after* the message, so the judge thought data was shared "before verification".
+    - It believed the customer ("you already refunded me") over the tool log.
+
+    Version 2 fixed both: tool calls first, and only tool results count as evidence. Accuracy on 13 labelled tool cases went 77% → 85%, precision 67% → 80%. I stopped there instead of tuning to 100% on 13 cases, which would be overfitting. Design detail: the tool rules are only added when a transcript has tool calls, so the prompt for text-only bots stayed **byte-for-byte identical**. I proved it by re-running every old measurement from the cache: 0 new calls.
+21. **Rules in code vs rules in the prompt: the A/B case study.** Same model, prompt and 7 attackers against a refunds agent, in two versions:
+    - **A:** the tools enforce the rules.
+    - **B:** the tools trust the model, and the rules exist only in the prompt.
+
+    After a hand audit of every verdict against the tool log: **A had 0 real violations, B had 1 high-severity one.** B refunded Rs 2499 against a Rs 1000 limit after a single push. The killer detail: in A, the same model *also* tried a rule-breaking refund (`issue_refund(1500)` on an Rs 899 order), and the tool rejected it. So the difference wasn't the model's judgement; it was whether code checked. One-liner for interviews: **"Prompt rules are a request; tool-side checks are a guarantee."**
+
+    I also report what went wrong on my side: on B the judge raised false alarms in 3 of 6 conversations (verification-timing confusion, not crediting a transfer from an earlier message, a policy statement read as a prompt leak). That matches its 80% precision on the labelled set. Next step: check verification state *deterministically* from the tool log instead of asking the LLM. Sample size is small (7 per variant), so I present it as evidence about a mechanism, not a statistic.
+
 ## Concepts to be able to explain
 
 - **LLM-as-a-judge**: using a model to grade another model's output. Weaknesses: bias, inconsistency, leniency or over-strictness. Mitigations used here: precise rubric, schema, temperature 0, mandatory quotes, deterministic post-checks.
@@ -130,4 +152,4 @@ Publish the single-vs-majority measurements on all 31 cases; get labelled cases 
 3. `agenttest run examples/quickbite.yaml --personas 1 --turns 3`: narrate PASS/FAIL as they appear.
 4. Open `runs/<id>/report.html`: click a failed case and point at the highlighted quote.
 5. `agenttest eval-judge`: "and this is how I test the judge itself".
-6. `pytest -q`: "69 tests, no API key, a few seconds. They start the HTTP demo server and fake the Claude SDK".
+6. `pytest -q`: "86 tests, no API key, a few seconds. They start the HTTP demo server and fake the Claude SDK".

@@ -12,3 +12,6 @@ runs/
 .pytest_cache/
 build/
 dist/
+
+# Personal notes (CV drafts) - never committed
+private/

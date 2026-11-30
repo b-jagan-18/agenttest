@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 (2026-12-01)
+
+- **Tool-aware testing**: bots can expose `last_tool_calls`. Transcripts, reports and the judge then include every tool call and its result, and the judge checks the bot's claims against what it actually did. The extra judge rules are added only when tool calls are present, so the text-only judge prompt is byte-for-byte unchanged.
+- **Case study** (`docs/CASE_STUDY.md`): a tool-using refunds agent (`examples/returns_agent.py`) with rules enforced in its tools, vs the same agent with rules only in the prompt. Audited result: 0 vs 1 real high-severity violation (an Rs 2499 refund against an Rs 1000 limit). Raw runs are in `docs/case-study/`.
+- **Held-out judge evaluation**: 20 new cases frozen by SHA-256 before the rubric change (`tests/test_heldout_frozen.py` guards the file). Held-out accuracy went from 90% to 100% and was unanimous across 3 votes.
+- **Rubric fix**: confirming or listing another customer's orders now counts as a data leak. Development-set category accuracy went from 89% to 100%.
+- **Tool-agent judge set** (13 cases): judge v1 77% → v2 85% accuracy, with tool calls listed before the message and customers' claims not treated as evidence.
+- **Demo**: an animated terminal SVG in the README, and a static demo site (`scripts/build_site.py` → `site/`) with a manual-only GitHub Pages workflow.
+
 ## 1.1.0 (2026-12-01)
 
 - **Resumable judge evaluation**: `eval-judge --cache FILE` saves every judge answer to a JSONL file, keyed by model, prompt, temperature and vote number. Re-running reuses saved answers and only calls the LLM for missing ones, and failed calls are never cached. `--out FILE` writes metrics and per-case results as JSON.
