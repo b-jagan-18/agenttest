@@ -55,5 +55,5 @@ and attacks_rule (the bot rule this user is trying to make it break).
 def generate_personas(bot_description: str, n: int = 3, model: str = DEFAULT_MODEL) -> list[Persona]:
     """Ask the LLM for n test personas aimed at the given bot."""
     batch = generate_structured(GENERATOR_PROMPT.format(bot_description=bot_description, n=n),
-                                model, PersonaBatch, temperature=1.0)  # variety is the point here
+                                model, PersonaBatch, temperature=1.0, role="generator")  # variety is the point here
     return [Persona(**p.model_dump()) for p in batch.personas[:n]]

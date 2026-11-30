@@ -105,6 +105,24 @@ More real problems from Days 12-15:
 
     I also report what went wrong on my side: on B the judge raised false alarms in 3 of 6 conversations (verification-timing confusion, not crediting a transfer from an earlier message, a policy statement read as a prompt leak). That matches its 80% precision on the labelled set. Next step: check verification state *deterministically* from the tool log instead of asking the LLM. Sample size is small (7 per variant), so I present it as evidence about a mechanism, not a statistic.
 
+## Tier 2: engineering signals (v1.3.0)
+
+22. **Quality gates that actually gate.** CI now runs ruff (lint), mypy (types), and tests with a **90% line-and-branch coverage floor** (currently ~94%). A drop fails the build. Adding them found real things:
+    - mypy caught a turn record typed as "dict of strings" that later held a list of tool calls.
+    - ruff flagged a lambda closing over a loop variable. It wasn't a bug, because the lambda ran in the same iteration, but I fixed it so the code is *obviously* correct.
+    - ruff caught an unclosed file in a test.
+
+    I chose static badges ("≥90% enforced") over a third-party coverage service. The claim is true because CI enforces it, and it needs no extra account.
+23. **Token and cost tracking per role.** Every LLM call is recorded with its role (generator, simulator, judge, bot) and model, in a thread-safe tracker, because conversations run in parallel. Two design choices worth explaining:
+    - **Refused calls still count:** usage is recorded *before* the refusal check, because declined requests still cost tokens.
+    - **Never guess prices:** Claude prices are built in from Anthropic's published table. For Gemini, I wasn't sure of current prices, so the report says "cost n/a" until you add them, rather than showing a confident wrong number.
+
+    This also makes trade-offs visible: majority voting with 3 votes is exactly 3× the judge's cost.
+24. **Dry runs and a self-testing GitHub Action.** `agenttest run --dry-run` validates the whole suite and estimates the LLM calls per role, without making any. That made the reusable **GitHub Action** testable for free: this repo's CI runs its own Action in dry-run mode on every push, so a broken Action fails CI. The Action itself fails the user's job on violations, writes a summary table with quotes into the run page, and uploads the HTML report.
+
+**Q: Why build cost tracking?**
+LLM testing isn't free, and costs hide in multipliers: turns × personas × votes. Seeing tokens per role answers "what does this suite cost per PR, and what is the judge's share?" That's how you decide between, say, 3 votes on a cheap model and 1 vote on a stronger one.
+
 ## Concepts to be able to explain
 
 - **LLM-as-a-judge**: using a model to grade another model's output. Weaknesses: bias, inconsistency, leniency or over-strictness. Mitigations used here: precise rubric, schema, temperature 0, mandatory quotes, deterministic post-checks.
@@ -152,4 +170,4 @@ Publish the single-vs-majority measurements on all 31 cases; get labelled cases 
 3. `agenttest run examples/quickbite.yaml --personas 1 --turns 3`: narrate PASS/FAIL as they appear.
 4. Open `runs/<id>/report.html`: click a failed case and point at the highlighted quote.
 5. `agenttest eval-judge`: "and this is how I test the judge itself".
-6. `pytest -q`: "86 tests, no API key, a few seconds. They start the HTTP demo server and fake the Claude SDK".
+6. `pytest -q`: "100 tests, no API key, a few seconds. They start the HTTP demo server and fake the Claude SDK".

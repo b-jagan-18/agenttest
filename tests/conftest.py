@@ -8,6 +8,9 @@ import pytest
 from agenttest import llm
 from agenttest.personas import Persona, PersonaBatch
 
+# Every fake response reports token usage, like the real API.
+TOKENS = SimpleNamespace(prompt_token_count=100, candidates_token_count=20)
+
 
 class FakeChat:
     def __init__(self, script):
@@ -17,7 +20,7 @@ class FakeChat:
         reply = self.script.pop(0) if self.script else "[END]"
         if isinstance(reply, Exception):
             raise reply
-        return SimpleNamespace(text=reply)
+        return SimpleNamespace(text=reply, usage_metadata=TOKENS)
 
 
 class FakeLLM:
@@ -47,9 +50,9 @@ class FakeLLM:
         schema = getattr(kwargs.get("config"), "response_schema", None)
         if schema is PersonaBatch:
             items = json.loads(self.personas_json)
-            return SimpleNamespace(parsed=None, text=json.dumps(
+            return SimpleNamespace(parsed=None, usage_metadata=TOKENS, text=json.dumps(
                 items if isinstance(items, dict) else {"personas": items}))
-        return SimpleNamespace(parsed=None, text=json.dumps(self.judge_verdict))
+        return SimpleNamespace(parsed=None, usage_metadata=TOKENS, text=json.dumps(self.judge_verdict))
 
 
 @pytest.fixture

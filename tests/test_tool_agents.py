@@ -114,15 +114,15 @@ def test_demo_scripts_build_site_and_svg(tmp_path):
     import subprocess
     import sys
     run = "docs/case-study/A-rules-in-code.run.json"
-    out = subprocess.run([sys.executable, "scripts/build_site.py", "--report", f"A=docs/case-study/A-rules-in-code.run.json",
+    out = subprocess.run([sys.executable, "scripts/build_site.py", "--report", f"A={run}",
                           "--out", str(tmp_path / "site")], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     index = (tmp_path / "site" / "index.html").read_text(encoding="utf-8")
     assert "rules in code vs rules in the prompt" in index and "reports/a.html" in index
-    assert (tmp_path / "site" / "reports" / "a.html").exists() and run
+    assert (tmp_path / "site" / "reports" / "a.html").exists()
     (tmp_path / "out.txt").write_text("[1/1] PASS  x\n[1/1] FAIL  <y>\n", encoding="utf-8")
-    out = subprocess.run([sys.executable, "scripts/make_demo_svg.py", str(tmp_path / "out.txt"), str(tmp_path / "d.svg")],
-                         capture_output=True, text=True)
+    out = subprocess.run([sys.executable, "scripts/make_demo_svg.py",
+                          str(tmp_path / "out.txt"), str(tmp_path / "d.svg")], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     svg = (tmp_path / "d.svg").read_text(encoding="utf-8")
     assert "&lt;y&gt;" in svg and "@keyframes k1" in svg  # escaped, animated

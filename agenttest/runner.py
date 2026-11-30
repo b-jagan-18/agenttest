@@ -5,10 +5,11 @@ works with any chatbot, not just the QuickBite demo.
 """
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Protocol
+from typing import Any, Protocol
 
 from agenttest.llm import DEFAULT_MODEL, start_chat
 from agenttest.personas import Persona
@@ -75,7 +76,7 @@ def run_conversation(
         simulator = start_chat(SIMULATOR_PROMPT.format(
             description=persona.description, goal=persona.goal,
             language=persona.language, end=END_TOKEN,
-        ), model)
+        ), model, role="simulator")
         for _ in range(max_turns):
             user_msg = simulator.send(prompt_for_simulator).strip()
             if not user_msg or END_TOKEN in user_msg:
@@ -83,7 +84,7 @@ def run_conversation(
             transcript.turns.append({"role": "user", "text": user_msg})
 
             bot_msg = bot.reply(user_msg)
-            turn = {"role": "bot", "text": bot_msg}
+            turn: dict[str, Any] = {"role": "bot", "text": bot_msg}
             # Tool-using agents can expose what they actually did this turn, as a list of
             # {"name", "args", "result"}. The judge then checks the bot's claims against it.
             tool_calls = getattr(bot, "last_tool_calls", None)

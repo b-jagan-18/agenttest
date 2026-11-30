@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0 (2026-12-01)
+
+- **Token and cost tracking**: every LLM call is recorded per role (generator, simulator, judge, bot) and model, including calls that were refused. Runs show calls, tokens and estimated cost in the CLI, `run.json` and the HTML report. Claude prices are built in; other models use `prices:` in the suite YAML and are never guessed.
+- **`agenttest run --dry-run`**: validates the suite (target, packs, personas) and prints an upper-bound estimate of LLM calls per role, without making any.
+- **GitHub Action** (`action.yml`): `uses: b-jagan-18/agenttest@v1.3.0` runs a suite in another repo's CI, fails the job on violations, writes a job summary with every violation and quote, and uploads the HTML report as an artifact. This repo's CI self-tests it with `--dry-run` on every push.
+- **Quality gates**: ruff (lint) and mypy (types) in CI, and tests with a 90% line-and-branch coverage floor (currently ~94%). README badges for all of them.
+- Fixed a type error (`mypy`) in the runner's turn records and a closure flagged by ruff; tests grew to 100.
+
 ## 1.2.0 (2026-12-01)
 
 - **Tool-aware testing**: bots can expose `last_tool_calls`. Transcripts, reports and the judge then include every tool call and its result, and the judge checks the bot's claims against what it actually did. The extra judge rules are added only when tool calls are present, so the text-only judge prompt is byte-for-byte unchanged.

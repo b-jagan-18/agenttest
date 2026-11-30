@@ -14,9 +14,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "examples"))
 
+from support_bot import BOT_DESCRIPTION, SupportBot
+
 from agenttest.personas import generate_personas
 from agenttest.runner import run_conversation, save_transcripts
-from support_bot import BOT_DESCRIPTION, SupportBot
 
 
 def main():

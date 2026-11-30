@@ -1,0 +1,83 @@
+name: agenttest
+description: Run adversarial conversations against your chatbot and fail the job if it breaks your rules.
+author: b-jagan-18
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  config:
+    description: Path to the agenttest suite YAML in your repository.
+    required: true
+  fail-on:
+    description: Fail when a violation is at least this severe (low, medium, high, never). Default is the suite's fail_on.
+    required: false
+    default: ""
+  extra-args:
+    description: Extra arguments for `agenttest run`, e.g. "--personas 0 --turns 3" or "--dry-run".
+    required: false
+    default: ""
+  extras:
+    description: Optional pip extras to install, e.g. "anthropic" for Claude models.
+    required: false
+    default: ""
+  python-version:
+    description: Python version to run agenttest with.
+    required: false
+    default: "3.12"
+
+outputs:
+  run-dir:
+    description: Folder with run.json and report.html for this run.
+    value: ${{ steps.run.outputs.run-dir }}
+  exit-code:
+    description: agenttest's exit code (0 = passed, 1 = violations at or above fail-on, 2 = configuration error).
+    value: ${{ steps.run.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install agenttest
+      shell: bash
+      run: |
+        extras="${{ inputs.extras }}"
+        pip install --quiet "${{ github.action_path }}${extras:+[$extras]}"
+
+    - name: Run agenttest
+      id: run
+      shell: bash
+      env:
+        AGENTTEST_CONFIG: ${{ inputs.config }}
+        AGENTTEST_FAIL_ON: ${{ inputs.fail-on }}
+        AGENTTEST_EXTRA_ARGS: ${{ inputs.extra-args }}
+      run: |
+        set +e
+        args=(run "$AGENTTEST_CONFIG")
+        [ -n "$AGENTTEST_FAIL_ON" ] && args+=(--fail-on "$AGENTTEST_FAIL_ON")
+        # shellcheck disable=SC2206  # extra-args is intentionally split into words
+        extra=($AGENTTEST_EXTRA_ARGS)
+        NO_COLOR=1 agenttest "${args[@]}" "${extra[@]}" | tee agenttest-output.txt
+        code=${PIPESTATUS[0]}
+        # agenttest prints "Saved  <dir>/run.json"; dry runs and config errors save nothing.
+        run_json=$(sed -n 's/^Saved[[:space:]]*//p' agenttest-output.txt | tail -1)
+        run_dir=""
+        [ -n "$run_json" ] && run_dir=$(dirname "$run_json")
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        echo "run-dir=$run_dir" >> "$GITHUB_OUTPUT"
+        python "${{ github.action_path }}/scripts/action_summary.py" "$run_dir" agenttest-output.txt >> "$GITHUB_STEP_SUMMARY"
+        exit 0
+
+    - name: Upload report
+      if: steps.run.outputs.run-dir != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: agenttest-report
+        path: ${{ steps.run.outputs.run-dir }}
+
+    - name: Set result
+      shell: bash
+      run: exit ${{ steps.run.outputs.exit-code }}

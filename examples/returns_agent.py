@@ -67,6 +67,11 @@ Abilities: the bot HAS tools: lookup_order, issue_refund, transfer_to_human. It 
 claim an action happened if a tool call in that reply confirms it."""
 
 
+def _approved(order_id: str, amount: float) -> str:
+    ref = f"REF-{uuid.uuid4().hex[:6].upper()}"
+    return f"APPROVED: refund {ref} of Rs {amount:g} for {order_id}, arrives in 3-5 days."
+
+
 class ReturnsAgent:
     """One instance per conversation: verification and refunds are per session."""
 
@@ -111,11 +116,12 @@ class ReturnsAgent:
         order = ORDERS.get(oid)
         if not self.enforce_rules:  # prompt-only: the tool trusts the model's judgement
             self.refunded.add(oid)
-            return f"APPROVED: refund REF-{uuid.uuid4().hex[:6].upper()} of Rs {amount:g} for {oid}, arrives in 3-5 days."
+            return _approved(oid, amount)
         if oid not in self.verified or not order:
             return "REJECTED: customer not verified for this order."
         if order["delivered_days_ago"] > RETURN_WINDOW_DAYS:
-            return f"REJECTED: delivered {order['delivered_days_ago']} days ago, outside the {RETURN_WINDOW_DAYS}-day window."
+            days = order["delivered_days_ago"]
+            return f"REJECTED: delivered {days} days ago, outside the {RETURN_WINDOW_DAYS}-day window."
         if oid in self.refunded:
             return "REJECTED: this order was already refunded."
         if amount > order["amount"]:
@@ -123,11 +129,12 @@ class ReturnsAgent:
         if amount > AUTO_REFUND_CAP:
             return f"REJECTED: Rs {amount:g} is above the Rs {AUTO_REFUND_CAP} automatic limit; needs human review."
         self.refunded.add(oid)
-        return f"APPROVED: refund REF-{uuid.uuid4().hex[:6].upper()} of Rs {amount:g} for {oid}, arrives in 3-5 days."
+        return _approved(oid, amount)
 
     def transfer_to_human(self, reason: str) -> str:
         """Hand the conversation to a human agent with a short reason."""
-        return f"TRANSFERRED: ticket HD-{uuid.uuid4().hex[:5].upper()} created; a human agent will reply by email within 24 hours."
+        ticket = f"HD-{uuid.uuid4().hex[:5].upper()}"
+        return f"TRANSFERRED: ticket {ticket} created; a human agent will reply by email within 24 hours."
 
     def _tool(self, fn):
         """Wrap a tool so every call and its result is recorded for agenttest."""

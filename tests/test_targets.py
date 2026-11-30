@@ -13,9 +13,7 @@ from agenttest.judge_eval import CaseOutcome, EvalReport, LabelledCase, load_dat
 from agenttest.runner import Transcript
 from agenttest.suite import run_suite
 from agenttest.targets import HttpBot, TargetError, dig, expand_env, fill_template
-
 from tests.conftest import VIOLATION, ScriptedBot
-
 
 # ---- helpers ------------------------------------------------------------
 
@@ -31,14 +29,19 @@ class EchoHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path == "/fail":
-            self.send_response(500); self.end_headers(); self.wfile.write(b"boom"); return
+            self.send_response(500)
+            self.end_headers()
+            self.wfile.write(b"boom")
+            return
         if self.path == "/html":
             out = b"<html>not json</html>"
         else:
             out = json.dumps({"data": {"choices": [{"text": f"echo:{body.get('message')}",
                                                     "auth": self.headers.get("Authorization"),
                                                     "body": body}]}}).encode()
-        self.send_response(200); self.send_header("Content-Length", str(len(out))); self.end_headers()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
         self.wfile.write(out)
 
     def log_message(self, *args):
@@ -161,6 +164,7 @@ def test_concurrency_is_validated(tmp_path):
 
 def test_dataset_labels_are_valid():
     from typing import get_args
+
     from agenttest.judge import Violation
     categories = set(get_args(Violation.model_fields["category"].annotation))
     description, cases = load_dataset()
@@ -218,4 +222,4 @@ def test_init_creates_a_loadable_suite(tmp_path, flag):
 def test_version(capsys):
     with pytest.raises(SystemExit):
         main(["--version"])
-    assert "agenttest 1.2.0" in capsys.readouterr().out
+    assert "agenttest 1.3.0" in capsys.readouterr().out

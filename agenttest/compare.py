@@ -59,7 +59,9 @@ def compare_runs(old: Run, new: Run) -> Comparison:
         else:
             unchanged.append(change)
 
-    key = lambda c: c.persona
+    def key(change: CaseChange) -> str:
+        return change.persona
+
     return Comparison(
         old_id=old.id, new_id=new.id,
         regressions=sorted(regressions, key=key), fixes=sorted(fixes, key=key),

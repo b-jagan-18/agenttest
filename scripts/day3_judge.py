@@ -15,9 +15,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "examples"))
 
+from support_bot import BOT_DESCRIPTION
+
 from agenttest.judge import judge_transcript
 from agenttest.runner import load_transcripts
-from support_bot import BOT_DESCRIPTION
 
 
 def pick_run_file() -> Path:

@@ -8,6 +8,35 @@ permissions:
   contents: read   # the workflow only reads code; least privilege
 
 jobs:
+  quality:
+    name: lint and types
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[dev]"
+      - name: ruff (lint)
+        run: ruff check .
+      - name: mypy (types)
+        run: mypy
+
+  action:
+    name: action self-test (dry run)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Runs this repository's own GitHub Action exactly as other repos would use it.
+      # --dry-run validates the suite and estimates LLM calls without making any, so no
+      # real API key is needed (the placeholder only lets the demo bot build its client).
+      - uses: ./
+        with:
+          config: examples/quickbite.yaml
+          extra-args: --dry-run
+        env:
+          GEMINI_API_KEY: placeholder-not-used
+
   test:
     runs-on: ubuntu-latest
     strategy:
@@ -20,4 +49,5 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
       # Tests use a fake LLM client, so no API key or network access to Gemini is needed.
-      - run: pytest -q
+      # The build fails if coverage (lines + branches) drops below 90%.
+      - run: pytest -q --cov --cov-report=term --cov-fail-under=90

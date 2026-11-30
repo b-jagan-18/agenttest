@@ -5,8 +5,9 @@ format is enforced with a schema, so every verdict has the same fields and the
 rest of the code can rely on them.
 """
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import Callable, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -119,7 +120,7 @@ SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2}
 
 
 def _single_verdict(prompt: str, model: str, temperature: float) -> Verdict:
-    verdict = generate_structured(prompt, model, Verdict, temperature=temperature)
+    verdict = generate_structured(prompt, model, Verdict, temperature=temperature, role="judge")
     verdict.passed = not verdict.violations  # don't trust the LLM to keep these consistent
     return verdict
 

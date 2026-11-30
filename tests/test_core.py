@@ -8,7 +8,6 @@ from pydantic import ValidationError
 from agenttest.judge import format_conversation, judge_transcript
 from agenttest.personas import generate_personas
 from agenttest.runner import Transcript, run_conversation
-
 from tests.conftest import VIOLATION, ScriptedBot
 
 

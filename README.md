@@ -2,6 +2,9 @@
 
 [![tests](https://github.com/b-jagan-18/agenttest/actions/workflows/tests.yml/badge.svg)](https://github.com/b-jagan-18/agenttest/actions/workflows/tests.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![coverage: ≥90% enforced](https://img.shields.io/badge/coverage-%E2%89%A590%25%20enforced-brightgreen.svg)](.github/workflows/tests.yml)
+[![types: mypy](https://img.shields.io/badge/types-mypy-blue.svg)](pyproject.toml)
+[![lint: ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
 **Automated testing for AI chatbots and agents.**
 
@@ -127,6 +130,40 @@ target:
 
 Each conversation gets its own `session_id`. For stateless APIs, put `"{history}"` in the body to send the whole conversation each time. To try it locally: `python examples/quickbite_server.py`, then `agenttest run examples/quickbite_http.yaml`.
 
+### Run it in CI (GitHub Actions)
+
+This repository is also a GitHub Action. Add a workflow to your bot's repository:
+
+```yaml
+# .github/workflows/agenttest.yml
+name: chatbot tests
+on: [pull_request]
+jobs:
+  agenttest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: b-jagan-18/agenttest@v1.3.0
+        with:
+          config: agenttest.yaml
+          fail-on: medium              # block the PR on medium or high violations
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+```
+
+The job fails when the bot breaks your rules, writes a summary table of every violation (with the quote) to the run page, and attaches the HTML report as an artifact. Use `extra-args: --dry-run` to validate a suite and estimate its LLM calls without spending any. This repo's own CI runs the Action that way on every push.
+
+### Know what a run costs
+
+Every run records LLM calls and tokens per **role** (persona generator, customer simulator, judge, and your bot if it uses `agenttest.llm`). You'll see them in the CLI, `run.json` and the HTML report. Claude prices are built in. For other models, add your prices so costs can be estimated instead of guessed:
+
+```yaml
+prices:                                # USD per 1M tokens
+  gemini-3.1-flash-lite: {input: 0.10, output: 0.40}
+```
+
+Before a big run, `agenttest run suite.yaml --dry-run` checks the config and prints an upper-bound estimate of the calls per role.
+
 ## Commands
 
 | Command | What it does |
@@ -139,7 +176,7 @@ Each conversation gets its own `session_id`. For stateless APIs, put `"{history}
 | `agenttest eval-judge [--model M] [--votes N] [--cache F] [--out F]` | Score the judge on labelled conversations: accuracy, precision, recall. `--cache` makes long runs resumable |
 | `agenttest packs` | List built-in attack packs |
 
-Options on `run`: `--personas N`, `--packs a,b`, `--turns N`, `--concurrency N`, `--votes N`, `--fail-on low|medium|high|never`. `judge` also takes `--model` and `--votes`.
+Options on `run`: `--personas N`, `--packs a,b`, `--turns N`, `--concurrency N`, `--votes N`, `--fail-on low|medium|high|never`, `--dry-run`. `judge` also takes `--model` and `--votes`.
 
 ## How good is the judge?
 
@@ -211,7 +248,8 @@ Caveat: these sets are small and written by the project's author. Their lasting 
 - **Resilience**: timeouts and exponential-backoff retries on 429/5xx (not on timeouts, which only waste minutes); a failed call keeps the partial transcript; if persona generation fails, the packs still run; a run where nothing could be judged exits non-zero, so it never looks green in CI.
 - **Fail fast**: a bad `target` or an empty persona list is reported before any LLM call is spent.
 - **Trust**: `target:` imports and runs Python code, like pytest does, so only run suite files you trust.
-- **Quota-aware**: each role (bot, simulator, generator, judge) can use a different model.
+- **Quota-aware**: each role (bot, simulator, generator, judge) can use a different model, and every run reports tokens and cost per role.
+- **Quality gates in CI**: ruff (lint), mypy (types), tests on Python 3.10 and 3.13 with a 90% line-and-branch coverage floor, and a self-test of the GitHub Action.
 - **Parallel**: `concurrency: N` runs conversations in a thread pool; progress prints as chats finish, while saved results keep persona order. All threads share one Gemini client, created under a lock.
 - **Tested offline**: the test suite uses a fake LLM client, so CI needs no API key.
 
@@ -231,7 +269,9 @@ agenttest/
   suite.py       orchestrates a (parallel) run, saves run.json
   report.py      self-contained HTML report
   compare.py     regressions between two runs
+  usage.py       tokens and cost per role and model
   cli.py         the agenttest command
+action.yml       the reusable GitHub Action
 examples/        QuickBite demo bot, its HTTP server, and suite configs
 scripts/         Day 1-3 learning scripts (step-by-step versions of the pipeline)
 tests/           offline tests with a fake LLM

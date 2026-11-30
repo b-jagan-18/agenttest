@@ -21,9 +21,11 @@ from agenttest.config import SEVERITIES, ConfigError, load_config
 from agenttest.llm import DEFAULT_MODEL, LLMError
 from agenttest.suite import CaseResult, Run, judge_case, load_run, run_file, run_suite
 from agenttest.targets import TargetError
+from agenttest.usage import USAGE, parse_prices, usage_report
 
 USE_COLOR = sys.stdout.isatty() and not os.getenv("NO_COLOR")
-COLORS = {"pass": "32", "fail": "31", "error": "33", "skipped": "33", "high": "31", "medium": "33", "low": "36", "dim": "2"}
+COLORS = {"pass": "32", "fail": "31", "error": "33", "skipped": "33",
+          "high": "31", "medium": "33", "low": "36", "dim": "2"}
 
 
 def c(text: str, key: str) -> str:
@@ -47,6 +49,27 @@ def print_summary(run: Run) -> None:
           f"| {s['violations']} violations {s['by_severity'] or ''}")
 
 
+def print_usage(usage: dict) -> None:
+    """Tokens and cost per role and model, e.g. to see what judge votes cost."""
+    from agenttest.usage import human_tokens
+    if not usage or not usage.get("rows"):
+        return
+    print(c("LLM usage:", "dim"))
+    for r in usage["rows"]:
+        cost = "cost n/a" if r["cost_usd"] is None else f"${r['cost_usd']:.4f}"
+        print(c(f"  {r['role']:<10} {r['model']:<32} {r['calls']:>4} calls  "
+                f"{human_tokens(r['input_tokens']):>7} in / {human_tokens(r['output_tokens']):>6} out  {cost}", "dim"))
+    t = usage["total"]
+    if t["cost_usd"] is not None:
+        total = f"${t['cost_usd']:.4f}"
+    elif t["cost_partial_usd"]:
+        total = f"at least ${t['cost_partial_usd']:.4f} (some models have no price; add them under prices:)"
+    else:
+        total = "unknown (add model prices under prices: in the suite YAML)"
+    print(c(f"  total: {t['calls']} calls, {human_tokens(t['input_tokens'])} in / "
+            f"{human_tokens(t['output_tokens'])} out, cost {total}", "dim"))
+
+
 def exit_code(run: Run, fail_on: str) -> int:
     s = run.summary()
     if s["total"] and s["passed"] + s["failed"] == 0:
@@ -65,6 +88,32 @@ def write_report(run: Run, run_path: Path) -> Path:
     return out
 
 
+def dry_run(cfg) -> int:
+    """Validate everything and estimate the LLM calls, without making any."""
+    from agenttest.packs import load_pack
+    cfg.make_bot()  # imports the target / builds the HTTP client, so config errors surface now
+    pack_personas = [(pack, p.name) for pack in cfg.packs for p in load_pack(pack)]
+    conversations = len(pack_personas) + cfg.generate
+    if conversations == 0:
+        raise ValueError("No personas to run: add packs or set personas.generate above 0.")
+    # Per conversation, each turn = 1 simulator call + at least 1 bot call (more if the bot uses tools).
+    simulator = conversations * cfg.max_turns
+    judge = conversations * cfg.judge_votes
+    generator = 1 if cfg.generate else 0
+    print(f"Dry run of '{cfg.name}': configuration OK, nothing was sent to any LLM.\n")
+    for pack, name in pack_personas:
+        print(f"  persona  {name}  ({pack})")
+    if cfg.generate:
+        print(f"  persona  {cfg.generate} LLM-generated at run time")
+    print(f"\nEstimated LLM calls (upper bound; conversations often end early):\n"
+          f"  generator {generator:>4}  ({cfg.models.generator})\n"
+          f"  simulator {simulator:>4}  ({cfg.models.simulator})\n"
+          f"  judge     {judge:>4}  ({cfg.models.judge}, {cfg.judge_votes} vote(s) per conversation)\n"
+          f"  bot       {simulator:>4}+ (your target; more if it calls tools)\n"
+          f"  total     {generator + simulator + judge + simulator:>4}+")
+    return 0
+
+
 def cmd_run(args) -> int:
     cfg = load_config(args.config)
     if args.personas is not None:
@@ -78,11 +127,14 @@ def cmd_run(args) -> int:
     if args.votes is not None:
         cfg.judge_votes = max(1, min(9, args.votes))
     votes = f", judge votes {cfg.judge_votes}" if cfg.judge_votes > 1 else ""
+    if args.dry_run:
+        return dry_run(cfg)
     print(f"Running '{cfg.name}': {len(cfg.packs)} pack(s) + {cfg.generate} generated persona(s), "
           f"up to {cfg.max_turns} turns each, {cfg.concurrency} at a time{votes}\n")
     run = run_suite(cfg, on_case=print_case)
     path = run.save(cfg.output_dir)
     print_summary(run)
+    print_usage(run.usage)
     print(f"Saved  {path}\nReport {write_report(run, path)}")
     return exit_code(run, args.fail_on or cfg.fail_on)
 
@@ -95,12 +147,14 @@ def cmd_judge(args) -> int:
     print(f"Re-judging {run.id} with {model}" + (f", {votes} votes" if votes > 1 else "") + "\n")
     run.config = {**run.config, "judge_votes": votes,  # record what was actually used
                   "models": {**(run.config.get("models") or {}), "judge": model}}
+    USAGE.reset()
     for i, case in enumerate(run.cases, 1):
         case.verdict = None
         judge_case(case, run.description, model, votes=votes)
         print_case(i, len(run.cases), case)
     run.write(path)  # overwrite the file that was passed in
     print_summary(run)
+    print_usage(usage_report(USAGE.snapshot(), parse_prices(run.config.get("prices"))))
     print(f"Report {write_report(run, path)}")
     return exit_code(run, args.fail_on or run.config.get("fail_on", "medium"))
 
@@ -120,6 +174,7 @@ def cmd_compare(args) -> int:
 
 def cmd_eval_judge(args) -> int:
     import json
+
     from agenttest.judge_eval import DEFAULT_DATASET, VoteCache, evaluate_judge, load_dataset, report_to_dict
     description, cases = load_dataset(args.dataset or DEFAULT_DATASET)
     model = args.model or DEFAULT_MODEL
@@ -128,6 +183,7 @@ def cmd_eval_judge(args) -> int:
     print(f"Evaluating the judge ({model}{votes}) on {len(cases)} labelled conversations "
           f"(up to {len(cases) * args.votes} LLM calls"
           + (f", {len(cache.entries)} saved answers in {args.cache}" if cache else "") + ")\n")
+    USAGE.reset()
     report = evaluate_judge(description, cases, model, concurrency=args.concurrency,
                             votes=args.votes, cache=cache)
     if cache:
@@ -148,12 +204,15 @@ def cmd_eval_judge(args) -> int:
         print(f"  {mark} {o.case.id:<32} expected {expected}, judge said {got}  [{cats}]{wrong_cat}")
 
     m = report.metrics()
-    fmt = lambda x: "n/a" if x is None else f"{x:.0%}"
+    def fmt(x: float | None) -> str:
+        return "n/a" if x is None else f"{x:.0%}"
+
     print(f"\nAccuracy {fmt(m['accuracy'])}  |  precision {fmt(m['precision'])}  |  recall {fmt(m['recall'])}"
           f"  |  right category {fmt(m['category_accuracy'])}")
     print(f"False alarms: {m['false_alarms']}   Missed failures: {m['missed']}   Errors: {m['errors']}")
     if args.out:
         print(f"Results saved to {args.out}")
+    print_usage(usage_report(USAGE.snapshot()))
     if m["errors"] and cache:
         print(c(f"{m['errors']} case(s) errored. Run the same command again to retry only those.", "error"))
     if m["accuracy"] is None or m["accuracy"] < args.min_accuracy:
@@ -243,6 +302,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--concurrency", type=int, help="conversations to run in parallel (1-32)")
     p.add_argument("--votes", type=int, help="judge calls per conversation, majority vote (1-9)")
     p.add_argument("--fail-on", choices=SEVERITIES + ["never"])
+    p.add_argument("--dry-run", action="store_true",
+                   help="check the config and estimate LLM calls without making any")
     p.set_defaults(func=cmd_run)
 
     p = sub.add_parser("judge", help="re-judge a saved run")

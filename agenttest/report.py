@@ -105,6 +105,29 @@ def _case_html(idx: int, case: CaseResult) -> str:
 </details>"""
 
 
+def _usage_html(usage: dict) -> str:
+    """Collapsible table of LLM calls, tokens and cost per role and model."""
+    if not usage or not usage.get("rows"):
+        return ""
+
+    def money(x):
+        return "n/a" if x is None else f"${x:.4f}"
+
+    rows = "".join(
+        f'<tr><td>{html.escape(r["role"])}</td><td>{html.escape(r["model"])}</td><td>{r["calls"]}</td>'
+        f'<td>{r["input_tokens"]:,}</td><td>{r["output_tokens"]:,}</td><td>{money(r["cost_usd"])}</td></tr>'
+        for r in usage["rows"])
+    t = usage["total"]
+    total_cost = money(t["cost_usd"]) if t["cost_usd"] is not None else (
+        f'&ge; {money(t["cost_partial_usd"])} (some models unpriced)' if t["cost_partial_usd"] else "n/a")
+    return (f'<details class="usage"><summary>LLM usage: {t["calls"]} calls, '
+            f'{t["input_tokens"] + t["output_tokens"]:,} tokens, cost {total_cost}</summary>'
+            f'<table><tr><th>Role</th><th>Model</th><th>Calls</th><th>Input tokens</th><th>Output tokens</th>'
+            f'<th>Cost</th></tr>{rows}</table>'
+            f'<p class="muted">Costs use built-in Claude prices or the suite\'s <code>prices:</code>; '
+            f'"n/a" means no price was given for that model.</p></details>')
+
+
 def render_report(run: Run) -> str:
     s = run.summary()
     judged = s["passed"] + s["failed"]
@@ -170,6 +193,11 @@ mark {{ background:var(--mark); color:inherit; padding:0 2px; border-radius:3px 
   border:1px dashed var(--border); color:var(--muted); overflow-wrap:anywhere }}
 .tool code {{ color:var(--text); font-weight:600 }}
 .tool.bad {{ border-color:var(--fail) }} .tool.ok {{ border-color:var(--pass) }}
+details.usage {{ background:var(--card); border:1px solid var(--border); border-radius:12px; padding:10px 16px; margin:-8px 0 18px; font-size:14px }}
+details.usage summary {{ cursor:pointer; color:var(--muted) }}
+details.usage table {{ width:100%; border-collapse:collapse; margin-top:10px; font-size:13px }}
+details.usage th, details.usage td {{ text-align:left; padding:6px 8px; border-bottom:1px solid var(--border) }}
+details.usage .muted {{ font-size:12px }}
 .findings ul {{ list-style:none; padding:0; margin:0 }}
 .findings li {{ border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:8px; font-size:14px }}
 .findings p {{ margin:6px 0 0 }}
@@ -191,6 +219,7 @@ blockquote {{ margin:6px 0 0; padding-left:10px; border-left:3px solid var(--bor
     <div class="l">violations &middot; {sev.get('high', 0)} high, {sev.get('medium', 0)} med, {sev.get('low', 0)} low</div></div>
   <div class="card cats"><div class="l">By category</div><ul>{cats}</ul></div>
 </div>
+{_usage_html(run.usage)}
 <div class="filters">
   <button class="on" data-f="all">All ({s['total']})</button>
   <button data-f="fail">Failed ({s['failed']})</button>

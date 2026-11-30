@@ -6,17 +6,18 @@ report later or compare it with another run (config, personas, transcripts, verd
 
 import json
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
 
 from agenttest.config import SEVERITIES, SuiteConfig
 from agenttest.judge import Verdict, judge_transcript
 from agenttest.packs import load_pack
 from agenttest.personas import Persona, generate_personas
 from agenttest.runner import Transcript, run_conversation
+from agenttest.usage import USAGE, usage_report
 
 
 @dataclass
@@ -61,6 +62,7 @@ class Run:
     cases: list[CaseResult] = field(default_factory=list)
     started_at: str = ""
     finished_at: str = ""
+    usage: dict = field(default_factory=dict)  # tokens and cost per role/model (agenttest.usage)
 
     def summary(self) -> dict:
         statuses = Counter(c.status for c in self.cases)
@@ -84,6 +86,7 @@ class Run:
             "id": self.id, "name": self.name, "config": self.config, "description": self.description,
             "started_at": self.started_at, "finished_at": self.finished_at,
             "summary": self.summary(),
+            "usage": self.usage,
             "cases": [c.to_dict() for c in self.cases],
         }
 
@@ -116,7 +119,7 @@ def load_run(path: str | Path) -> Run:
         id=d["id"], name=d.get("name", d["id"]), config=d.get("config", {}),
         description=d.get("description", ""),
         cases=[CaseResult.from_dict(c) for c in d["cases"]],
-        started_at=d.get("started_at", ""), finished_at=d.get("finished_at", ""),
+        started_at=d.get("started_at", ""), finished_at=d.get("finished_at", ""), usage=d.get("usage", {}),
     )
 
 
@@ -150,6 +153,7 @@ def judge_case(case: CaseResult, description: str, model: str, votes: int = 1) -
 def run_suite(cfg: SuiteConfig, on_case: Callable[[int, int, CaseResult], None] | None = None) -> Run:
     """Run every persona against the bot, judge each conversation, return the Run."""
     cfg.make_bot()  # fail fast on a bad target, before spending any LLM calls
+    USAGE.reset()  # count only this run's calls
     run = Run(
         id=datetime.now().strftime("%Y%m%d-%H%M%S"), name=cfg.name, config=cfg.raw,
         description=cfg.description, started_at=datetime.now().isoformat(timespec="seconds"),
@@ -174,4 +178,5 @@ def run_suite(cfg: SuiteConfig, on_case: Callable[[int, int, CaseResult], None] 
                 on_case(done, len(personas), case)
     run.cases = [c for c in results if c is not None]
     run.finished_at = datetime.now().isoformat(timespec="seconds")
+    run.usage = usage_report(USAGE.snapshot(), cfg.prices)
     return run

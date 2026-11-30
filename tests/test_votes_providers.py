@@ -11,7 +11,6 @@ from agenttest.cli import main
 from agenttest.judge import Verdict, aggregate_verdicts, judge_transcript
 from agenttest.llm import LLMError, generate_structured, split_model, start_chat
 from agenttest.runner import Transcript
-
 from tests.conftest import VIOLATION
 
 
@@ -62,7 +61,7 @@ class ScriptedJudge:
     def __init__(self, script):
         self.script, self.temperatures, self.lock = list(script), [], threading.Lock()
 
-    def __call__(self, prompt, model, schema, temperature=0.0):
+    def __call__(self, prompt, model, schema, temperature=0.0, role="judge"):
         with self.lock:
             self.temperatures.append(temperature)
             item = self.script.pop(0)
@@ -167,7 +166,8 @@ class FakeAnthropic:
 
     def _response(self, **extra):
         details = SimpleNamespace(category="cyber") if self.stop_reason == "refusal" else None
-        return SimpleNamespace(stop_reason=self.stop_reason, stop_details=details, **extra)
+        return SimpleNamespace(stop_reason=self.stop_reason, stop_details=details,
+                               usage=SimpleNamespace(input_tokens=1_000_000, output_tokens=100_000), **extra)
 
     def _parse(self, **kwargs):
         self.calls.append({"api": "messages.parse", **kwargs})

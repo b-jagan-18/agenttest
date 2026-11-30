@@ -38,7 +38,9 @@ def judge_rows() -> str:
         if not path.exists():
             continue
         m = json.loads(path.read_text(encoding="utf-8"))["metrics"]
-        pct = lambda x: "n/a" if x is None else f"{x:.0%}"
+        def pct(x: float | None) -> str:
+            return "n/a" if x is None else f"{x:.0%}"
+
         rows.append(f"<tr><td>{html.escape(label)}</td><td>{pct(m['accuracy'])}</td><td>{m['false_alarms']}</td>"
                     f"<td>{m['missed']}</td><td>{pct(m['category_accuracy'])}</td></tr>")
     return "".join(rows)

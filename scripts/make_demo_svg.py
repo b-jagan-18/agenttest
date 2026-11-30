@@ -20,7 +20,7 @@ def colorize(line: str) -> str:
     """Escape a line and wrap status words in coloured tspans."""
     out = html.escape(line)
     for pattern, color in COLORS:
-        out = re.sub(pattern, lambda m: f'<tspan fill="{color}" font-weight="bold">{m.group(0)}</tspan>', out)
+        out = re.sub(pattern, lambda m, c=color: f'<tspan fill="{c}" font-weight="bold">{m.group(0)}</tspan>', out)
     return out
 
 
@@ -33,8 +33,8 @@ def main():
     p.add_argument("--max-chars", type=int, default=118)
     args = p.parse_args()
 
-    lines = [ANSI.sub("", l.rstrip()) for l in Path(args.source).read_text(encoding="utf-8").splitlines()]
-    lines = [l if len(l) <= args.max_chars else l[: args.max_chars - 1] + "…" for l in lines]
+    lines = [ANSI.sub("", raw.rstrip()) for raw in Path(args.source).read_text(encoding="utf-8").splitlines()]
+    lines = [ln if len(ln) <= args.max_chars else ln[: args.max_chars - 1] + "…" for ln in lines]
     line_h, top, step = 19, 52, 0.45  # px per line, first baseline, seconds between lines
     height = top + line_h * len(lines) + 20
     total = step * len(lines) + 4  # hold the finished screen for 4s before looping

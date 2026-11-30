@@ -72,6 +72,7 @@ class SuiteConfig:
     judge_votes: int = 1            # judge calls per conversation, combined by majority vote
     models: Models = field(default_factory=Models)
     fail_on: str = "medium"
+    prices: dict = field(default_factory=dict)  # model -> (input, output) USD per 1M tokens
     output_dir: str = "runs"
     raw: dict = field(default_factory=dict)  # the YAML as written, saved with each run
 
@@ -88,6 +89,14 @@ class SuiteConfig:
         if not callable(getattr(bot, "reply", None)):
             raise ConfigError(f"{self.target}() must return an object with a reply(message) method")
         return bot
+
+
+def _parse_prices(raw) -> dict:
+    from agenttest.usage import parse_prices
+    try:
+        return parse_prices(raw)
+    except ValueError as e:
+        raise ConfigError(str(e)) from None
 
 
 def load_config(path: str | Path) -> SuiteConfig:
@@ -131,5 +140,6 @@ def load_config(path: str | Path) -> SuiteConfig:
         models=Models(**{k: v for k, v in (data.get("models") or {}).items() if v}),
         fail_on=fail_on,
         output_dir=data.get("output_dir", "runs"),
+        prices=_parse_prices(data.get("prices")),
         raw=data,
     )

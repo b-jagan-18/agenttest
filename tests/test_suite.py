@@ -10,7 +10,6 @@ from agenttest.packs import available_packs, load_pack
 from agenttest.report import _highlight, render_report
 from agenttest.runner import Transcript
 from agenttest.suite import CaseResult, Run, load_run, run_suite
-
 from tests.conftest import VIOLATION
 
 GOOD_YAML = """
@@ -201,3 +200,25 @@ def test_cli_judge_overwrites_the_file_it_was_given(fake_llm, tmp_path, persona)
     assert reloaded.cases[0].status == "pass"
     assert reloaded.config["models"]["judge"] == "m"
     assert not (tmp_path / "20260101-000000").exists()
+
+
+def test_cli_compare_prints_regressions_and_sets_exit_code(tmp_path, persona, capsys):
+    old = make_run("old", {"A": True, "B": False}, persona)
+    new = make_run("new", {"A": False, "B": True, "Fresh": True}, persona)
+    old_path, new_path = old.write(tmp_path / "old" / "run.json"), new.write(tmp_path / "new" / "run.json")
+    assert main(["compare", str(old_path.parent), str(new_path.parent)]) == 1  # a regression -> exit 1
+    out = capsys.readouterr().out
+    assert "Regressions (1)" in out and "A: pass -> fail" in out
+    assert "Fixed (1)" in out and "B: fail -> pass" in out
+    assert "1 only in new run" in out
+    assert main(["compare", str(new_path.parent), str(new_path.parent)]) == 0  # identical -> no regressions
+
+
+def test_transcript_save_load_and_pretty(tmp_path, persona):
+    from agenttest.runner import Transcript as T
+    from agenttest.runner import load_transcripts, save_transcripts
+    t = T(persona, turns=[{"role": "user", "text": "hi"}, {"role": "bot", "text": "hello"}], error="429")
+    path = save_transcripts([t], tmp_path)
+    assert load_transcripts(path)[0].turns == t.turns
+    text = t.pretty()
+    assert "User: hi" in text and "Bot : hello" in text and "[stopped early: 429]" in text

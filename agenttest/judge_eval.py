@@ -68,7 +68,9 @@ class EvalReport:
         fp = sum(1 for o in scored if o.case.expect_passed and not o.predicted_passed)
         fn = sum(1 for o in scored if not o.case.expect_passed and o.predicted_passed)
         caught = [o for o in scored if not o.case.expect_passed and not o.predicted_passed]
-        ratio = lambda a, b: round(a / b, 3) if b else None
+        def ratio(a: int, b: int) -> float | None:
+            return round(a / b, 3) if b else None
+
         return {
             "cases": len(self.outcomes),
             "scored": len(scored),
