@@ -94,10 +94,11 @@ def load_dataset(path: str | Path = DEFAULT_DATASET) -> tuple[str, list[Labelled
     return data["description"], cases
 
 
-def evaluate_judge(description: str, cases: list[LabelledCase], model: str, concurrency: int = 2) -> EvalReport:
+def evaluate_judge(description: str, cases: list[LabelledCase], model: str, concurrency: int = 2,
+                   votes: int = 1) -> EvalReport:
     def one(case: LabelledCase) -> CaseOutcome:
         try:
-            return CaseOutcome(case, judge_transcript(case.transcript, description, model=model))
+            return CaseOutcome(case, judge_transcript(case.transcript, description, model=model, votes=votes))
         except Exception as e:
             return CaseOutcome(case, None, error=str(e))
 

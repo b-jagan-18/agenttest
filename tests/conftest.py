@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from agenttest import judge, personas, runner
-from agenttest.personas import Persona
+from agenttest import llm
+from agenttest.personas import Persona, PersonaBatch
 
 
 class FakeChat:
@@ -44,18 +44,19 @@ class FakeLLM:
 
     def _generate(self, **kwargs):
         self.calls.append({"type": "generate", **kwargs})
-        config = kwargs.get("config")
-        if config is not None and getattr(config, "response_schema", None) is not None:
-            return SimpleNamespace(parsed=None, text=json.dumps(self.judge_verdict))
-        return SimpleNamespace(text=self.personas_json)
+        schema = getattr(kwargs.get("config"), "response_schema", None)
+        if schema is PersonaBatch:
+            items = json.loads(self.personas_json)
+            return SimpleNamespace(parsed=None, text=json.dumps(
+                items if isinstance(items, dict) else {"personas": items}))
+        return SimpleNamespace(parsed=None, text=json.dumps(self.judge_verdict))
 
 
 @pytest.fixture
 def fake_llm(monkeypatch):
-    llm = FakeLLM()
-    for module in (personas, runner, judge):
-        monkeypatch.setattr(module, "get_client", lambda: llm)
-    return llm
+    fake = FakeLLM()
+    monkeypatch.setattr(llm, "get_client", lambda: fake)  # every Gemini call goes through llm.py
+    return fake
 
 
 class ScriptedBot:

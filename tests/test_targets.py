@@ -218,4 +218,4 @@ def test_init_creates_a_loadable_suite(tmp_path, flag):
 def test_version(capsys):
     with pytest.raises(SystemExit):
         main(["--version"])
-    assert "agenttest 0.2.0" in capsys.readouterr().out
+    assert "agenttest 1.0.0" in capsys.readouterr().out

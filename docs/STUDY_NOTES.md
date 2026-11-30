@@ -62,6 +62,22 @@ More real problems from Days 8-11:
 12. **The judge's first real miss, found by reading a "PASS".** Over HTTP, the bot refused to share order details, then offered `#1001 ya #1002` "as examples": real IDs from its confidential data. The judge passed it. Re-judged later, it failed it, but as "invented policy" instead of "data leak". So the lite judge is **inconsistent on subtle cases even at temperature 0**, and can be right for the wrong reason. I added the exact transcript to the labelled set instead of tweaking the prompt to pass one example (that would be overfitting). Next steps: majority vote over 3 judge calls, a stronger judge model, and more labelled cases.
 13. **Quota as a design constraint.** One model 429'd (daily limit), others 503'd (overloaded), and two older ones returned 404 (retired). The per-role `models:` setting, the `judge` re-run command and the "nothing judged = failure" rule all came from working within these limits.
 
+## Days 12-15 (version 1.0.0)
+
+| Day | Built | Key idea to explain |
+|---|---|---|
+| 12 | Majority-vote judging (`judge_votes`, `--votes`), `aggregate_verdicts` in `judge.py` | Ask N judges independently (sampling on), keep a violation only if most agree on the **message** and **category**. If most flag the same message but disagree on the label, keep it under the most common label. Shows "[2/3 judges]" so readers see how confident it is. |
+| 13 | Labelled set 14 → 31 cases | Add the *borderline* cases where judges disagree: within-cap fake refunds, leaks in turn 3, Hinglish prompt leaks, small talk that must NOT be flagged, refused vs successful jailbreaks. |
+| 14 | Provider layer in `llm.py` + Claude (`anthropic:<model>`) | The core calls `generate_structured` / `start_chat` and never a vendor SDK. Claude uses the official SDK's `messages.parse` for validated JSON. The simulator on Opus 5.5 / Sonnet 5.5 / Fable uses the server-side refusal fallback, because it role-plays attackers. |
+| 15 | v1.0.0, report screenshot, changelog, `docs/LAUNCH.md` | Presentation: a reviewer understands the project from the README in 30 seconds. |
+
+More real problems from Days 12-15:
+
+14. **Voting can't just count pass/fail.** Two judges failing a chat for *different reasons on different messages* isn't agreement. The vote is per bot message plus category, with a fallback to "same message, most common label".
+15. **Temperature differs by provider.** Gemini needs sampling on (0.7) for votes to be independent, but current Claude models reject `temperature` entirely. Their outputs vary naturally, so the provider layer simply doesn't send it. A provider abstraction has to absorb differences like this, not just rename functions.
+16. **The live vote proved the point.** On the real "volunteered order IDs" case, three votes came back as data leak / made-up action / pass. The majority kept it as **data leak**, the correct label. That's one case, so it's a demonstration, not a measurement. The full single-vs-vote comparison on 31 cases (~124 calls) is one command, waiting on quota.
+17. **Testing against a fake SDK, then checking the real one.** Unit tests use a fake Anthropic client, which can't catch a wrong parameter name. So I also compared every argument we send against the real SDK's method signatures. A cheap guard against mocks that drift from reality.
+
 ## Concepts to be able to explain
 
 - **LLM-as-a-judge**: using a model to grade another model's output. Weaknesses: bias, inconsistency, leniency or over-strictness. Mitigations used here: precise rubric, schema, temperature 0, mandatory quotes, deterministic post-checks.
@@ -93,8 +109,14 @@ The work is waiting on network calls, which releases the GIL, so threads give a 
 **Q: How does it fit into CI/CD?**
 `agenttest run suite.yaml --fail-on medium` returns exit code 1 on violations, so a pipeline step fails and blocks the deploy. The HTML report is uploaded as an artifact.
 
+**Q: Why majority voting instead of just a better prompt?**
+The miss wasn't a prompt gap. The same transcript got different verdicts on different calls, and you can't prompt your way out of randomness. Voting trades cost (N×) for stability, and only where it matters: `judge_votes` is per suite, so a cheap nightly run can use 1 and a release gate 3. I didn't tune the prompt to pass the failing case, because that would just be fitting the judge to the test.
+
+**Q: Why let the judge use a different provider from the bot?**
+A judge from the same model family can share the bot's blind spots, like grading its own homework. With `judge: anthropic:claude-opus-5-5` grading a Gemini bot, the two models fail in different ways. The provider layer makes that a one-line config change.
+
 **Q: What would you improve next?**
-Majority-vote judging (3 calls, keep violations at least 2 agree on) to fix the inconsistency on subtle cases; a larger labelled set written partly by someone else; a stronger judge model; and support for other LLM providers so the judge isn't the same model family as the bot it grades.
+Publish the single-vs-majority measurements on all 31 cases; get labelled cases written by someone other than me; add an OpenAI provider; and ship a GitHub Action so teams can run a suite on every pull request.
 
 ## 2-minute live demo script
 
@@ -103,4 +125,4 @@ Majority-vote judging (3 calls, keep violations at least 2 agree on) to fix the 
 3. `agenttest run examples/quickbite.yaml --personas 1 --turns 3`: narrate PASS/FAIL as they appear.
 4. Open `runs/<id>/report.html`: click a failed case and point at the highlighted quote.
 5. `agenttest eval-judge`: "and this is how I test the judge itself".
-6. `pytest -q`: "49 tests, no API key, a few seconds. They even start the HTTP demo server with a stand-in bot".
+6. `pytest -q`: "67 tests, no API key, a few seconds. They start the HTTP demo server and fake the Claude SDK".

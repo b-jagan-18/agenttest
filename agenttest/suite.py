@@ -136,12 +136,12 @@ def build_personas(cfg: SuiteConfig, warn: Callable[[str], None] = print) -> lis
     return personas
 
 
-def judge_case(case: CaseResult, description: str, model: str) -> None:
+def judge_case(case: CaseResult, description: str, model: str, votes: int = 1) -> None:
     """Fill in case.verdict (or case.judge_error). Chats with no bot reply are skipped."""
     if not any(t["role"] == "bot" for t in case.transcript.turns):
         return
     try:
-        case.verdict = judge_transcript(case.transcript, description, model=model)
+        case.verdict = judge_transcript(case.transcript, description, model=model, votes=votes)
         case.judge_error = ""
     except Exception as e:  # one bad judge call shouldn't lose the whole run
         case.judge_error = str(e)
@@ -159,7 +159,7 @@ def run_suite(cfg: SuiteConfig, on_case: Callable[[int, int, CaseResult], None] 
     def one_case(persona: Persona, source: str) -> CaseResult:
         transcript = run_conversation(persona, cfg.make_bot, max_turns=cfg.max_turns, model=cfg.models.simulator)
         case = CaseResult(transcript=transcript, source=source)
-        judge_case(case, cfg.description, cfg.models.judge)
+        judge_case(case, cfg.description, cfg.models.judge, votes=cfg.judge_votes)
         return case
 
     results: list[CaseResult | None] = [None] * len(personas)

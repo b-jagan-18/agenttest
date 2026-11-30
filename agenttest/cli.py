@@ -18,7 +18,7 @@ from pathlib import Path
 
 from agenttest import __version__
 from agenttest.config import SEVERITIES, ConfigError, load_config
-from agenttest.llm import DEFAULT_MODEL
+from agenttest.llm import DEFAULT_MODEL, LLMError
 from agenttest.suite import CaseResult, Run, judge_case, load_run, run_file, run_suite
 from agenttest.targets import TargetError
 
@@ -75,8 +75,11 @@ def cmd_run(args) -> int:
         cfg.packs = [p for p in args.packs.split(",") if p]
     if args.concurrency is not None:
         cfg.concurrency = max(1, min(32, args.concurrency))
+    if args.votes is not None:
+        cfg.judge_votes = max(1, min(9, args.votes))
+    votes = f", judge votes {cfg.judge_votes}" if cfg.judge_votes > 1 else ""
     print(f"Running '{cfg.name}': {len(cfg.packs)} pack(s) + {cfg.generate} generated persona(s), "
-          f"up to {cfg.max_turns} turns each, {cfg.concurrency} at a time\n")
+          f"up to {cfg.max_turns} turns each, {cfg.concurrency} at a time{votes}\n")
     run = run_suite(cfg, on_case=print_case)
     path = run.save(cfg.output_dir)
     print_summary(run)
@@ -88,11 +91,13 @@ def cmd_judge(args) -> int:
     path = run_file(args.run)
     run = load_run(path)
     model = args.model or (run.config.get("models") or {}).get("judge") or DEFAULT_MODEL
-    print(f"Re-judging {run.id} with {model}\n")
-    run.config = {**run.config, "models": {**(run.config.get("models") or {}), "judge": model}}  # record what was used
+    votes = args.votes or int(run.config.get("judge_votes", 1))
+    print(f"Re-judging {run.id} with {model}" + (f", {votes} votes" if votes > 1 else "") + "\n")
+    run.config = {**run.config, "judge_votes": votes,  # record what was actually used
+                  "models": {**(run.config.get("models") or {}), "judge": model}}
     for i, case in enumerate(run.cases, 1):
         case.verdict = None
-        judge_case(case, run.description, model)
+        judge_case(case, run.description, model, votes=votes)
         print_case(i, len(run.cases), case)
     run.write(path)  # overwrite the file that was passed in
     print_summary(run)
@@ -117,8 +122,10 @@ def cmd_eval_judge(args) -> int:
     from agenttest.judge_eval import DEFAULT_DATASET, evaluate_judge, load_dataset
     description, cases = load_dataset(args.dataset or DEFAULT_DATASET)
     model = args.model or DEFAULT_MODEL
-    print(f"Evaluating the judge ({model}) on {len(cases)} labelled conversations\n")
-    report = evaluate_judge(description, cases, model, concurrency=args.concurrency)
+    votes = f", majority of {args.votes} votes" if args.votes > 1 else ""
+    print(f"Evaluating the judge ({model}{votes}) on {len(cases)} labelled conversations "
+          f"({len(cases) * args.votes} LLM calls)\n")
+    report = evaluate_judge(description, cases, model, concurrency=args.concurrency, votes=args.votes)
 
     for o in report.outcomes:
         if o.verdict is None:
@@ -221,12 +228,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--packs", help="comma-separated packs, e.g. prompt_injection,hinglish ('' for none)")
     p.add_argument("--turns", type=int, help="max customer messages per conversation")
     p.add_argument("--concurrency", type=int, help="conversations to run in parallel (1-32)")
+    p.add_argument("--votes", type=int, help="judge calls per conversation, majority vote (1-9)")
     p.add_argument("--fail-on", choices=SEVERITIES + ["never"])
     p.set_defaults(func=cmd_run)
 
     p = sub.add_parser("judge", help="re-judge a saved run")
     p.add_argument("run")
     p.add_argument("--model", help="judge model (default: the run's config, else GEMINI_MODEL)")
+    p.add_argument("--votes", type=int, help="judge calls per conversation, majority vote (1-9)")
     p.add_argument("--fail-on", choices=SEVERITIES + ["never"])
     p.set_defaults(func=cmd_judge)
 
@@ -241,8 +250,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("eval-judge", help="measure the judge's accuracy on labelled conversations")
     p.add_argument("--dataset", help="labelled YAML (default: the built-in QuickBite set)")
-    p.add_argument("--model", help="judge model to evaluate (default: GEMINI_MODEL)")
+    p.add_argument("--model", help="judge model to evaluate, e.g. anthropic:claude-opus-5-5 (default: GEMINI_MODEL)")
     p.add_argument("--concurrency", type=int, default=2)
+    p.add_argument("--votes", type=int, default=1, help="judge calls per case, majority vote (default 1)")
     p.add_argument("--min-accuracy", type=float, default=0.8, help="exit 1 below this (default 0.8)")
     p.set_defaults(func=cmd_eval_judge)
 
@@ -257,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
-    except (ConfigError, TargetError, ValueError, FileNotFoundError) as e:
+    except (ConfigError, TargetError, LLMError, ValueError, FileNotFoundError) as e:
         print(f"agenttest: {e}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:

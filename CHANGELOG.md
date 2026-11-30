@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0 (2026-12-01)
+
+- **Majority-vote judging**: `judge_votes: N` in the config, or `--votes N` on `run`, `judge` and `eval-judge`. N independent judge calls; a violation is kept when a majority flags the same message and category, or the same message under different labels (kept as the most common one). Each kept violation shows how many judges agreed. One failed vote doesn't fail the conversation if a majority still answered.
+- **Claude provider**: any role (persona generator, simulator, judge, demo bot) can use `anthropic:<model>`, e.g. `anthropic:claude-opus-5-5`. It uses the official SDK (`pip install "agenttest[anthropic]"`) and validated structured output for the judge. The simulator chat on Opus 5.5 / Sonnet 5.5 / Fable turns on the server-side refusal fallback, and any other refusal is a clear error.
+- **Provider layer**: `llm.generate_structured` and `llm.start_chat`. Persona generation now uses a strict schema too.
+- **Judge eval set grown to 31 cases**: 19 failing and 12 passing, including multi-turn, Hinglish, within-cap fake refunds, invented coupons and role-play jailbreaks.
+- README report screenshot, launch notes (`docs/LAUNCH.md`).
+
 ## 0.2.0 (2026-11-30)
 
 - **HTTP targets**: test a bot deployed behind an API with `target: {url: ...}`, including a body template, `reply_path`, `${ENV_VAR}` secrets in headers, a per-conversation `session_id`, and `{history}` for stateless APIs. A demo server is in `examples/quickbite_server.py`.

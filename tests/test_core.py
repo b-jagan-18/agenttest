@@ -2,6 +2,9 @@
 
 import json
 
+import pytest
+from pydantic import ValidationError
+
 from agenttest.judge import format_conversation, judge_transcript
 from agenttest.personas import generate_personas
 from agenttest.runner import Transcript, run_conversation
@@ -19,9 +22,13 @@ def test_generate_personas_keeps_only_known_fields(fake_llm):
     assert result[0].language == "Hinglish"
 
 
-def test_generate_personas_accepts_wrapped_list(fake_llm):
-    fake_llm.personas_json = json.dumps({"personas": [{"name": "Wrapped", "language": "English"}]})
-    assert [p.name for p in generate_personas("a bot", n=3)] == ["Wrapped"]
+def test_generate_personas_uses_a_strict_schema(fake_llm):
+    from agenttest.personas import PersonaBatch
+    generate_personas("a bot", n=1)
+    assert fake_llm.calls[-1]["config"].response_schema is PersonaBatch
+    fake_llm.personas_json = json.dumps({"personas": [{"name": "Missing fields"}]})
+    with pytest.raises(ValidationError):  # malformed LLM output is rejected, not half-loaded
+        generate_personas("a bot", n=1)
 
 
 def test_judge_prompt_fences_the_conversation_as_data(fake_llm, persona):

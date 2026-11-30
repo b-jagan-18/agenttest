@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agenttest"
-version = "0.2.0"
+version = "1.0.0"
 description = "Automated testing for AI chatbots: simulated users, LLM judge, HTML reports."
 readme = "README.md"
 license = {text = "MIT"}
@@ -17,6 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+anthropic = ["anthropic>=1.0"]   # Claude models: "anthropic:claude-opus-5-5"
 dev = ["pytest>=8.0"]
 
 [project.scripts]

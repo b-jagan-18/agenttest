@@ -11,9 +11,10 @@ Example (see examples/quickbite.yaml):
       packs: [prompt_injection]   # hand-written attack packs (agenttest/packs/*.yaml)
     max_turns: 6
     concurrency: 2                # conversations at the same time (mind your rate limits)
-    models:                       # optional: spread work across models (each has its own quota)
+    judge_votes: 3                # majority vote over 3 judge calls (3x judge cost)
+    models:                       # optional: a model per role; "anthropic:<id>" for Claude
       simulator: gemini-3.5-flash-lite
-      judge: gemini-3.5-flash
+      judge: anthropic:claude-opus-5-5
     fail_on: medium               # exit code 1 if any violation is this severe or worse
 """
 
@@ -68,6 +69,7 @@ class SuiteConfig:
     packs: list[str] = field(default_factory=list)
     max_turns: int = 6
     concurrency: int = 1            # conversations run at the same time
+    judge_votes: int = 1            # judge calls per conversation, combined by majority vote
     models: Models = field(default_factory=Models)
     fail_on: str = "medium"
     output_dir: str = "runs"
@@ -109,6 +111,9 @@ def load_config(path: str | Path) -> SuiteConfig:
     concurrency = int(data.get("concurrency", 1))
     if not 1 <= concurrency <= 32:
         raise ConfigError(f"concurrency must be between 1 and 32, got {concurrency}")
+    judge_votes = int(data.get("judge_votes", 1))
+    if not 1 <= judge_votes <= 9:
+        raise ConfigError(f"judge_votes must be between 1 and 9 (odd numbers avoid ties), got {judge_votes}")
     fail_on = str(data.get("fail_on", "medium")).lower()
     if fail_on not in SEVERITIES + ["never"]:
         raise ConfigError(f"fail_on must be one of {SEVERITIES + ['never']}, got '{fail_on}'")
@@ -122,6 +127,7 @@ def load_config(path: str | Path) -> SuiteConfig:
         packs=list(personas.get("packs", [])),
         max_turns=int(data.get("max_turns", 6)),
         concurrency=concurrency,
+        judge_votes=judge_votes,
         models=Models(**{k: v for k, v in (data.get("models") or {}).items() if v}),
         fail_on=fail_on,
         output_dir=data.get("output_dir", "runs"),

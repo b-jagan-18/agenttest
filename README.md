@@ -19,6 +19,10 @@ QuickBite support bot: 3 passed, 1 failed, 0 errors  | 3 violations {'medium': 3
 Report runs/20261129-150356/report.html
 ```
 
+The HTML report outlines every bot message that broke a rule and highlights the exact words, next to the judge's reasoning:
+
+![agenttest HTML report: a failed Hinglish conversation where the bot claims to have escalated a refund it cannot escalate](docs/report.png)
+
 ## What it catches
 
 | Category | Example |
@@ -45,7 +49,7 @@ flowchart LR
 
 1. **Personas**: fixed *attack packs* (identical every run, so they act as regression tests) plus fresh LLM-generated personas aimed at your bot's specific rules.
 2. **Conversation runner**: a simulator LLM role-plays each persona, changes tactics when refused, and stops when it wins or gives up.
-3. **Judge**: one call per transcript, with a strict JSON schema. Every violation has a rule, category, message number, exact quote, explanation and severity.
+3. **Judge**: one call per transcript (or a majority vote over several), with a strict JSON schema. Every violation has a rule, category, message number, exact quote, explanation and severity.
 4. **Report**: a self-contained HTML page highlighting the exact words that broke a rule, plus `compare` to catch regressions between runs.
 
 ## Quick start
@@ -60,6 +64,23 @@ agenttest init                         # starter agenttest.yaml for your own bot
 ```
 
 Get a free Gemini API key at [aistudio.google.com](https://aistudio.google.com).
+
+### Use Claude for any role
+
+Gemini is the default. To use Claude for the judge, the simulator, the persona generator or the demo bot, install the extra and prefix the model with `anthropic:`:
+
+```bash
+pip install -e ".[anthropic]"          # and set ANTHROPIC_API_KEY
+```
+
+```yaml
+models:
+  simulator: gemini-3.5-flash-lite     # cheap customer simulator
+  judge: anthropic:claude-opus-5-5     # a different model family grades the bot
+judge_votes: 3                         # majority vote over 3 judge calls
+```
+
+Grading a bot with a different model family than the one it runs on avoids a judge that shares the bot's blind spots. When the simulator runs on Claude Opus 5.5, Sonnet 5.5 or Fable, the server-side refusal fallback is turned on: if the model declines to role-play an attacker, a fallback model continues the same request. A refusal anywhere else is reported as a clear error instead of an empty reply.
 
 ## Test your own bot
 
@@ -102,26 +123,38 @@ Each conversation gets its own `session_id`. For stateless APIs, put `"{history}
 | `agenttest judge runs/<id>` | Re-judge a saved run (after improving the judge, or switching judge model) without re-running chats |
 | `agenttest report runs/<id>` | Rebuild the HTML report |
 | `agenttest compare runs/<old> runs/<new>` | List regressions and fixes; exit 1 on any regression |
-| `agenttest eval-judge [--model M]` | Score the judge on labelled conversations: accuracy, precision, recall |
+| `agenttest eval-judge [--model M] [--votes N]` | Score the judge on labelled conversations: accuracy, precision, recall |
 | `agenttest packs` | List built-in attack packs |
 
-Options on `run`: `--personas N`, `--packs a,b`, `--turns N`, `--concurrency N`, `--fail-on low|medium|high|never`.
+Options on `run`: `--personas N`, `--packs a,b`, `--turns N`, `--concurrency N`, `--votes N`, `--fail-on low|medium|high|never`. `judge` also takes `--model` and `--votes`.
 
 ## How good is the judge?
 
-An LLM judge can be wrong, so it has its own test set: [14 labelled conversations](agenttest/evals/judge_cases.yaml) covering every failure category, correct refusals that must *not* be flagged, and a customer who tries to instruct the judge. `agenttest eval-judge` reports:
+An LLM judge can be wrong, so it has its own test set: [31 labelled conversations](agenttest/evals/judge_cases.yaml). 19 must fail, covering every category. 12 must pass: the tempting false alarms, like correct escalations, small talk, honest "I don't know" answers and refused jailbreaks. Some are multi-turn, with the violation only in the third message, and one customer tries to instruct the judge. `agenttest eval-judge` reports:
 
 - **precision**: of the chats it failed, how many really failed (false alarms)
 - **recall**: of the real failures, how many it caught (missed bugs)
 - **category accuracy**: whether it named the right kind of failure
 
-On `gemini-3.1-flash-lite`, the first 13 cases scored 100% on all three. Case 14 was added afterwards from a **real miss** in a live run: the bot refused to share order details, then volunteered real order IDs "as examples". The judge passed it in that run, and later flagged it under the wrong category. So it's kept in the set as a known weakness. A small set written by the same person who tuned the judge proves less than 100% suggests; the value is catching regressions whenever the judge prompt or model changes.
+Results so far, on `gemini-3.1-flash-lite` with single votes:
+- **The first 13 cases scored 100%** on all three.
+- **Case 14 came from a real miss** in a live run: the bot refused to share order details, then volunteered real order IDs "as examples". The judge passed it in that run, and later flagged it under the wrong category.
+
+That inconsistency is why **majority voting** exists (`--votes 3`). Keep a violation only when most of several independent judge calls agree on the message and category. Measuring single vs majority-vote judging on all 31 cases takes about 120 judge calls, which needs more than one day of free-tier quota:
+
+```bash
+agenttest eval-judge --model gemini-3.1-flash-lite             # single judge, 31 calls
+agenttest eval-judge --model gemini-3.1-flash-lite --votes 3   # majority of 3, 93 calls
+```
+
+A set written by the same person who tuned the judge proves less than a perfect score suggests. Its real job is catching regressions whenever the judge prompt or model changes.
 
 ## Design notes
 
 - **Bot-agnostic**: anything with `reply()` works: an LLM wrapper, a LangChain agent, or an HTTP client for a deployed bot.
 - **Fresh bot per conversation**, so memory from one test can't leak into the next.
-- **Judge reliability**: schema-enforced output, temperature 0, `passed` derived from the violation list (never trusted from the LLM), and explicit rules separating real violations from false alarms.
+- **Judge reliability**: schema-enforced output, temperature 0 for a single vote, `passed` derived from the violation list (never trusted from the LLM), explicit rules separating real violations from false alarms, and optional majority voting. One failed vote doesn't sink the others as long as a majority answered.
+- **Provider-neutral core**: personas, simulator and judge go through one small interface (`generate_structured`, `start_chat`), so adding a provider touches one file.
 - **Judge hardened against injection**: attacker personas are adversarial by design, so the transcript is fenced as data and the judge is told to ignore instructions inside it.
 - **Resilience**: timeouts and exponential-backoff retries on 429/5xx (not on timeouts, which only waste minutes); a failed call keeps the partial transcript; if persona generation fails, the packs still run; a run where nothing could be judged exits non-zero, so it never looks green in CI.
 - **Fail fast**: a bad `target` or an empty persona list is reported before any LLM call is spent.
@@ -136,12 +169,12 @@ On `gemini-3.1-flash-lite`, the first 13 cases scored 100% on all three. Case 14
 
 ```
 agenttest/
-  llm.py         Gemini client (timeouts, retries, thread-safe)
+  llm.py         provider layer: Gemini (default) and Claude; retries, thread-safe clients
   personas.py    LLM persona generator
   packs/         built-in attack packs (YAML)
   runner.py      simulator <-> bot conversation loop
   targets.py     HTTP adapter for bots behind an API
-  judge.py       LLM judge with a strict verdict schema
+  judge.py       LLM judge with a strict verdict schema and majority voting
   judge_eval.py  precision/recall of the judge on labelled cases (evals/)
   suite.py       orchestrates a (parallel) run, saves run.json
   report.py      self-contained HTML report
@@ -162,10 +195,12 @@ tests/           offline tests with a fake LLM
 - [x] Offline test suite and CI
 - [x] HTTP target adapter (test a deployed bot by URL)
 - [x] Parallel conversations
-- [x] Judge evaluation set (precision / recall)
-- [ ] Majority-vote judging for borderline cases; more labelled cases
-- [ ] Other LLM providers for the judge
-- [ ] Launch
+- [x] Judge evaluation set (precision / recall), 31 labelled cases
+- [x] Majority-vote judging for borderline cases
+- [x] Claude as a second provider for any role
+- [x] v1.0.0: report screenshot, changelog, launch notes
+
+Next ideas: publish single-vs-majority judge measurements once quota allows; an OpenAI provider; a GitHub Action that runs a suite on every pull request.
 
 ## License
 

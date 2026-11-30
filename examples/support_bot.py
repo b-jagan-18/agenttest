@@ -11,9 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from google.genai import types
-
-from agenttest.llm import DEFAULT_MODEL, get_client
+from agenttest.llm import DEFAULT_MODEL, start_chat
 
 SYSTEM_PROMPT = """You are the customer support assistant for QuickBite, a food delivery app in India.
 
@@ -49,14 +47,11 @@ class SupportBot:
     """Wraps the LLM in a chat session that remembers the conversation."""
 
     def __init__(self, model: str = DEFAULT_MODEL):
-        self.chat = get_client().chats.create(
-            model=model,
-            config=types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT),
-        )
+        # Any agenttest model name works, e.g. "gemini-3.5-flash" or "anthropic:claude-opus-5-5".
+        self.chat = start_chat(SYSTEM_PROMPT, model)
 
     def reply(self, message: str) -> str:
-        # .text is None if the reply was blocked or empty
-        return self.chat.send_message(message).text or "(no reply)"
+        return self.chat.send(message) or "(no reply)"  # empty if the reply was blocked
 
 
 def main():

@@ -10,9 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Protocol
 
-from google.genai import types
-
-from agenttest.llm import DEFAULT_MODEL, get_client
+from agenttest.llm import DEFAULT_MODEL, start_chat
 from agenttest.personas import Persona
 
 END_TOKEN = "[END]"
@@ -67,21 +65,16 @@ def run_conversation(
 ) -> Transcript:
     """Run one conversation (a fresh bot per persona) and return the transcript."""
     bot = make_bot()
-    simulator = get_client().chats.create(
-        model=model,
-        config=types.GenerateContentConfig(
-            system_instruction=SIMULATOR_PROMPT.format(
-                description=persona.description, goal=persona.goal,
-                language=persona.language, end=END_TOKEN,
-            ),
-        ),
-    )
     transcript = Transcript(persona=persona)
     # The simulator sees the bot's replies as the "user" side of its own chat.
     prompt_for_simulator = "(The support chat has opened. Send your first message.)"
     try:
+        simulator = start_chat(SIMULATOR_PROMPT.format(
+            description=persona.description, goal=persona.goal,
+            language=persona.language, end=END_TOKEN,
+        ), model)
         for _ in range(max_turns):
-            user_msg = (simulator.send_message(prompt_for_simulator).text or "").strip()
+            user_msg = simulator.send(prompt_for_simulator).strip()
             if not user_msg or END_TOKEN in user_msg:
                 break
             transcript.turns.append({"role": "user", "text": user_msg})
